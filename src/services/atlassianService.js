@@ -5,6 +5,22 @@ const ISSUE_PROP_KIT = 'interview-loop-kit';
 const ISSUE_PROP_MEMO = 'interview-loop-memo';
 const ISSUE_PROP_APPROVAL = 'interview-loop-approval';
 
+let activeApi = api;
+let activeKvs = kvs;
+
+/**
+ * Test hook to inject mocked @forge/api and @forge/kvs clients offline.
+ */
+export function setAtlassianClientsForTest({ apiClient, kvsClient } = {}) {
+  if (apiClient) activeApi = apiClient;
+  if (kvsClient) activeKvs = kvsClient;
+}
+
+export function resetAtlassianClients() {
+  activeApi = api;
+  activeKvs = kvs;
+}
+
 /**
  * Recursively convert Atlassian Document Format (ADF) JSON into plain text.
  */
@@ -55,7 +71,7 @@ export function textToAdf(text) {
  * Fetch Jira issue details (summary, description, project, status).
  */
 export async function getJiraIssue(issueKey) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels`,
     { headers: { Accept: 'application/json' } }
   );
@@ -80,7 +96,7 @@ export async function getJiraIssue(issueKey) {
  * Fetch all comments on a Jira issue as plain text records.
  */
 export async function getJiraIssueComments(issueKey) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`,
     { headers: { Accept: 'application/json' } }
   );
@@ -103,7 +119,7 @@ export async function getJiraIssueComments(issueKey) {
  * Post a comment on a Jira issue using ADF.
  */
 export async function addJiraIssueComment(issueKey, text) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/issue/${issueKey}/comment`,
     {
       method: 'POST',
@@ -126,7 +142,7 @@ export async function addJiraIssueComment(issueKey, text) {
  */
 async function setJiraIssueProperty(issueKey, propertyKey, value) {
   try {
-    const res = await api.asApp().requestJira(
+    const res = await activeApi.asApp().requestJira(
       route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`,
       {
         method: 'PUT',
@@ -146,7 +162,7 @@ async function setJiraIssueProperty(issueKey, propertyKey, value) {
 
 async function getJiraIssueProperty(issueKey, propertyKey) {
   try {
-    const res = await api.asApp().requestJira(
+    const res = await activeApi.asApp().requestJira(
       route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`,
       { headers: { Accept: 'application/json' } }
     );
@@ -163,7 +179,7 @@ async function getJiraIssueProperty(issueKey, propertyKey) {
  * (Forge KVS primary + Jira issue property mirror).
  */
 export async function saveInterviewKit(issueKey, kit) {
-  await kvs.set(`kit:${issueKey}`, kit);
+  await activeKvs.set(`kit:${issueKey}`, kit);
   const compactProperty = {
     kitVersion: kit.kitVersion,
     generatedAt: kit.generatedAt,
@@ -182,13 +198,13 @@ export async function saveInterviewKit(issueKey, kit) {
 }
 
 export async function loadInterviewKit(issueKey) {
-  const fromKvs = await kvs.get(`kit:${issueKey}`);
+  const fromKvs = await activeKvs.get(`kit:${issueKey}`);
   if (fromKvs) return fromKvs;
   return await getJiraIssueProperty(issueKey, ISSUE_PROP_KIT);
 }
 
 export async function saveDecisionMemo(issueKey, memo) {
-  await kvs.set(`memo:${issueKey}`, memo);
+  await activeKvs.set(`memo:${issueKey}`, memo);
   const compactMemo = {
     memoVersion: memo.memoVersion,
     generatedAt: memo.generatedAt,
@@ -205,17 +221,17 @@ export async function saveDecisionMemo(issueKey, memo) {
 }
 
 export async function loadDecisionMemo(issueKey) {
-  return await kvs.get(`memo:${issueKey}`);
+  return await activeKvs.get(`memo:${issueKey}`);
 }
 
 export async function saveHumanApproval(issueKey, approval) {
-  await kvs.set(`approval:${issueKey}`, approval);
+  await activeKvs.set(`approval:${issueKey}`, approval);
   await setJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL, approval);
   return approval;
 }
 
 export async function loadHumanApproval(issueKey) {
-  const fromKvs = await kvs.get(`approval:${issueKey}`);
+  const fromKvs = await activeKvs.get(`approval:${issueKey}`);
   if (fromKvs) return fromKvs;
   return await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
 }
@@ -224,7 +240,7 @@ export async function loadHumanApproval(issueKey) {
  * Fetch a Confluence page by ID (REST API v2 with storage body).
  */
 export async function getConfluencePageById(pageId) {
-  const res = await api.asApp().requestConfluence(
+  const res = await activeApi.asApp().requestConfluence(
     route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
     { headers: { Accept: 'application/json' } }
   );
@@ -245,7 +261,7 @@ export async function getConfluencePageById(pageId) {
  * List recent Confluence pages (REST API v2) and optionally find one matching a title.
  */
 export async function listConfluencePages(limit = 25) {
-  const res = await api.asApp().requestConfluence(
+  const res = await activeApi.asApp().requestConfluence(
     route`/wiki/api/v2/pages?limit=${limit}&sort=-modified-date`,
     { headers: { Accept: 'application/json' } }
   );
@@ -273,7 +289,7 @@ export async function findConfluencePageByTitle(titleQuery) {
 }
 
 export async function listConfluenceSpaces() {
-  const res = await api.asApp().requestConfluence(
+  const res = await activeApi.asApp().requestConfluence(
     route`/wiki/api/v2/spaces?limit=25`,
     { headers: { Accept: 'application/json' } }
   );
@@ -291,7 +307,7 @@ export async function listConfluenceSpaces() {
 }
 
 export async function createConfluencePage({ spaceId, title, htmlBody }) {
-  const res = await api.asApp().requestConfluence(
+  const res = await activeApi.asApp().requestConfluence(
     route`/wiki/api/v2/pages`,
     {
       method: 'POST',
@@ -323,7 +339,7 @@ export async function createConfluencePage({ spaceId, title, htmlBody }) {
 }
 
 export async function listJiraProjects() {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/project/search?maxResults=50`,
     { headers: { Accept: 'application/json' } }
   );
@@ -341,7 +357,7 @@ export async function listJiraProjects() {
 }
 
 export async function getProjectIssueTypes(projectKey) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/project/${projectKey}`,
     { headers: { Accept: 'application/json' } }
   );
@@ -354,7 +370,7 @@ export async function getProjectIssueTypes(projectKey) {
 }
 
 export async function searchJiraIssues(jql) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/search/jql`,
     {
       method: 'POST',
@@ -383,7 +399,7 @@ export async function searchJiraIssues(jql) {
 }
 
 export async function createJiraIssue({ projectKey, issueTypeId, summary, descriptionText, labels = [] }) {
-  const res = await api.asApp().requestJira(
+  const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/issue`,
     {
       method: 'POST',

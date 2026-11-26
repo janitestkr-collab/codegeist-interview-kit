@@ -1,6 +1,6 @@
 import Resolver from '@forge/resolver';
-import { generateInterviewKit } from './domain/kitEngine';
-import { analyzeInterviewerFeedback } from './domain/feedbackEngine';
+import { generateInterviewKit } from './domain/kitEngine.js';
+import { analyzeInterviewerFeedback } from './domain/feedbackEngine.js';
 import {
   getJiraIssue,
   getJiraIssueComments,
@@ -20,7 +20,7 @@ import {
   getProjectIssueTypes,
   searchJiraIssues,
   createJiraIssue
-} from './services/atlassianService';
+} from './services/atlassianService.js';
 
 /**
  * Shared orchestration for building and storing an Interview Kit.
@@ -237,101 +237,107 @@ export async function getInterviewKitAction(payload) {
 // 2. Jira Issue Panel Resolver (`jira:issuePanel`)
 // ============================================================================
 
-const resolver = new Resolver();
+export const panelResolvers = {
+  async getPanelState({ context }) {
+    const issueKey = context?.extension?.issue?.key;
+    if (!issueKey) {
+      return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
+    }
+    const [issue, comments, kit, memo, approval] = await Promise.all([
+      getJiraIssue(issueKey),
+      getJiraIssueComments(issueKey),
+      loadInterviewKit(issueKey),
+      loadDecisionMemo(issueKey),
+      loadHumanApproval(issueKey)
+    ]);
 
-resolver.define('getPanelState', async ({ context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  if (!issueKey) {
-    return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
+    let confluencePages = [];
+    try {
+      confluencePages = await listConfluencePages(15);
+    } catch (err) {
+      console.warn('listConfluencePages optional lookup skipped:', err.message);
+    }
+
+    return {
+      ok: true,
+      issue,
+      commentCount: comments.length,
+      kit: kit || null,
+      memo: memo || null,
+      approval: approval || null,
+      confluencePages
+    };
+  },
+
+  async buildKit({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    const result = await executeBuildInterviewKit({
+      issueKey,
+      confluencePageId: payload?.confluencePageId || '',
+      confluencePageTitle: payload?.confluencePageTitle || '',
+      roleTitle: payload?.roleTitle || ''
+    });
+    return result;
+  },
+
+  async analyzeFeedback({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    const result = await executeAnalyzeCandidateFeedback({
+      issueKey,
+      postDraftComment: Boolean(payload?.postDraftComment)
+    });
+    return result;
+  },
+
+  async postDraftMemoComment({ context }) {
+    const issueKey = context?.extension?.issue?.key;
+    const memo = await loadDecisionMemo(issueKey);
+    if (!memo) {
+      return { ok: false, error: 'Draft a decision memo first before posting it as a comment.' };
+    }
+    const posted = await addJiraIssueComment(issueKey, memo.markdownDraft);
+    return { ok: true, commentId: posted?.id || null };
+  },
+
+  async submitStructuredFeedback({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    const { interviewerName, competencyName, score, evidence } = payload || {};
+    if (!competencyName || !score || !evidence || !String(evidence).trim()) {
+      return { ok: false, error: 'Competency, 1-4 score, and observable evidence are required.' };
+    }
+    const commentLines = [
+      `Interviewer: ${interviewerName || 'Panel Reviewer'}`,
+      `${competencyName} (${score}/4): ${String(evidence).trim()}`
+    ];
+    await addJiraIssueComment(issueKey, commentLines.join('\n'));
+    const analyzed = await executeAnalyzeCandidateFeedback({ issueKey, postDraftComment: false });
+    return { ok: true, memo: analyzed.memo };
+  },
+
+  async recordHumanApproval({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    const { decision, rationale, reviewerName } = payload || {};
+    if (!decision || !rationale || String(rationale).trim().length < 10) {
+      return { ok: false, error: 'Please choose a human decision and enter at least 10 characters of rationale.' };
+    }
+    const approval = {
+      issueKey,
+      decision,
+      rationale: String(rationale).trim(),
+      reviewerName: reviewerName || 'Hiring Manager',
+      reviewerAccountId: context?.accountId || 'unknown',
+      approvedAt: new Date().toISOString()
+    };
+    await saveHumanApproval(issueKey, approval);
+    return { ok: true, approval };
   }
-  const [issue, comments, kit, memo, approval] = await Promise.all([
-    getJiraIssue(issueKey),
-    getJiraIssueComments(issueKey),
-    loadInterviewKit(issueKey),
-    loadDecisionMemo(issueKey),
-    loadHumanApproval(issueKey)
-  ]);
+};
 
-  let confluencePages = [];
-  try {
-    confluencePages = await listConfluencePages(15);
-  } catch (err) {
-    console.warn('listConfluencePages optional lookup skipped:', err.message);
-  }
-
-  return {
-    ok: true,
-    issue,
-    commentCount: comments.length,
-    kit: kit || null,
-    memo: memo || null,
-    approval: approval || null,
-    confluencePages
-  };
-});
-
-resolver.define('buildKit', async ({ payload, context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  const result = await executeBuildInterviewKit({
-    issueKey,
-    confluencePageId: payload?.confluencePageId || '',
-    confluencePageTitle: payload?.confluencePageTitle || '',
-    roleTitle: payload?.roleTitle || ''
-  });
-  return result;
-});
-
-resolver.define('analyzeFeedback', async ({ payload, context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  const result = await executeAnalyzeCandidateFeedback({
-    issueKey,
-    postDraftComment: Boolean(payload?.postDraftComment)
-  });
-  return result;
-});
-
-resolver.define('postDraftMemoComment', async ({ context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  const memo = await loadDecisionMemo(issueKey);
-  if (!memo) {
-    return { ok: false, error: 'Draft a decision memo first before posting it as a comment.' };
-  }
-  const posted = await addJiraIssueComment(issueKey, memo.markdownDraft);
-  return { ok: true, commentId: posted?.id || null };
-});
-
-resolver.define('submitStructuredFeedback', async ({ payload, context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  const { interviewerName, competencyName, score, evidence } = payload || {};
-  if (!competencyName || !score || !evidence || !String(evidence).trim()) {
-    return { ok: false, error: 'Competency, 1-4 score, and observable evidence are required.' };
-  }
-  const commentLines = [
-    `Interviewer: ${interviewerName || 'Panel Reviewer'}`,
-    `${competencyName} (${score}/4): ${String(evidence).trim()}`
-  ];
-  await addJiraIssueComment(issueKey, commentLines.join('\n'));
-  const analyzed = await executeAnalyzeCandidateFeedback({ issueKey, postDraftComment: false });
-  return { ok: true, memo: analyzed.memo };
-});
-
-resolver.define('recordHumanApproval', async ({ payload, context }) => {
-  const issueKey = context?.extension?.issue?.key;
-  const { decision, rationale, reviewerName } = payload || {};
-  if (!decision || !rationale || String(rationale).trim().length < 10) {
-    return { ok: false, error: 'Please choose a human decision and enter at least 10 characters of rationale.' };
-  }
-  const approval = {
-    issueKey,
-    decision,
-    rationale: String(rationale).trim(),
-    reviewerName: reviewerName || 'Hiring Manager',
-    reviewerAccountId: context?.accountId || 'unknown',
-    approvedAt: new Date().toISOString()
-  };
-  await saveHumanApproval(issueKey, approval);
-  return { ok: true, approval };
-});
+const ResolverClass = typeof Resolver === 'function' ? Resolver : Resolver.default;
+const resolver = new ResolverClass();
+for (const [name, fn] of Object.entries(panelResolvers)) {
+  resolver.define(name, fn);
+}
 
 export const panelHandler = resolver.getDefinitions();
 
