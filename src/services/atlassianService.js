@@ -1,0 +1,410 @@
+import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
+
+const ISSUE_PROP_KIT = 'interview-loop-kit';
+const ISSUE_PROP_MEMO = 'interview-loop-memo';
+const ISSUE_PROP_APPROVAL = 'interview-loop-approval';
+
+/**
+ * Recursively convert Atlassian Document Format (ADF) JSON into plain text.
+ */
+export function adfToPlainText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (node.type === 'text') return node.text || '';
+  if (node.type === 'hardBreak') return '\n';
+
+  const children = Array.isArray(node.content) ? node.content : [];
+  const joined = children.map((child) => adfToPlainText(child)).join(
+    node.type === 'paragraph' || node.type === 'heading' ? '' : ''
+  );
+
+  if (['paragraph', 'heading', 'listItem', 'blockquote', 'codeBlock'].includes(node.type)) {
+    return `${joined}\n`;
+  }
+  return joined;
+}
+
+/**
+ * Convert plain multi-line text into valid Jira REST API v3 ADF document.
+ */
+export function textToAdf(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const content = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) continue;
+    content.push({
+      type: 'paragraph',
+      content: [{ type: 'text', text: line }]
+    });
+  }
+  if (content.length === 0) {
+    content.push({
+      type: 'paragraph',
+      content: [{ type: 'text', text: ' ' }]
+    });
+  }
+  return {
+    type: 'doc',
+    version: 1,
+    content
+  };
+}
+
+/**
+ * Fetch Jira issue details (summary, description, project, status).
+ */
+export async function getJiraIssue(issueKey) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira getIssue(${issueKey}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return {
+    id: data.id,
+    key: data.key,
+    summary: data.fields?.summary || issueKey,
+    descriptionText: adfToPlainText(data.fields?.description).trim(),
+    status: data.fields?.status?.name || 'Unknown',
+    projectKey: data.fields?.project?.key || '',
+    projectName: data.fields?.project?.name || '',
+    labels: data.fields?.labels || []
+  };
+}
+
+/**
+ * Fetch all comments on a Jira issue as plain text records.
+ */
+export async function getJiraIssueComments(issueKey) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/issue/${issueKey}/comment?maxResults=100`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira getComments(${issueKey}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  const comments = Array.isArray(data.comments) ? data.comments : [];
+  return comments.map((c) => ({
+    id: c.id,
+    authorName: c.author?.displayName || 'Interviewer',
+    authorAccountId: c.author?.accountId || '',
+    created: c.created,
+    bodyText: adfToPlainText(c.body).trim()
+  }));
+}
+
+/**
+ * Post a comment on a Jira issue using ADF.
+ */
+export async function addJiraIssueComment(issueKey, text) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/issue/${issueKey}/comment`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ body: textToAdf(text) })
+    }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira addComment(${issueKey}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  return await res.json();
+}
+
+/**
+ * Persist a JSON value in Jira issue property (best-effort; stays within 32KB property cap).
+ */
+async function setJiraIssueProperty(issueKey, propertyKey, value) {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`,
+      {
+        method: 'PUT',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(value)
+      }
+    );
+    return res.ok;
+  } catch (err) {
+    console.warn(`setJiraIssueProperty(${issueKey}, ${propertyKey}) warning:`, err.message);
+    return false;
+  }
+}
+
+async function getJiraIssueProperty(issueKey, propertyKey) {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.value || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Store and retrieve Interview Kits, Draft Memos, and Human Approvals inside Atlassian
+ * (Forge KVS primary + Jira issue property mirror).
+ */
+export async function saveInterviewKit(issueKey, kit) {
+  await kvs.set(`kit:${issueKey}`, kit);
+  const compactProperty = {
+    kitVersion: kit.kitVersion,
+    generatedAt: kit.generatedAt,
+    roleTitle: kit.roleTitle,
+    workplaceSetting: kit.workplaceSetting,
+    source: kit.source,
+    competencies: kit.competencies.map((c) => ({
+      id: c.id,
+      name: c.name,
+      interviewerRole: c.interviewerRole,
+      questionCount: c.questions.length
+    }))
+  };
+  await setJiraIssueProperty(issueKey, ISSUE_PROP_KIT, compactProperty);
+  return kit;
+}
+
+export async function loadInterviewKit(issueKey) {
+  const fromKvs = await kvs.get(`kit:${issueKey}`);
+  if (fromKvs) return fromKvs;
+  return await getJiraIssueProperty(issueKey, ISSUE_PROP_KIT);
+}
+
+export async function saveDecisionMemo(issueKey, memo) {
+  await kvs.set(`memo:${issueKey}`, memo);
+  const compactMemo = {
+    memoVersion: memo.memoVersion,
+    generatedAt: memo.generatedAt,
+    status: memo.status,
+    autoDecisionBlocked: true,
+    evidenceReadiness: memo.evidenceReadiness,
+    summaryBanner: memo.summaryBanner,
+    vagueFlagCount: memo.vagueJudgementFlags.length,
+    biasFlagCount: memo.biasRiskFlags.length,
+    missingScoreCount: memo.missingScores.length
+  };
+  await setJiraIssueProperty(issueKey, ISSUE_PROP_MEMO, compactMemo);
+  return memo;
+}
+
+export async function loadDecisionMemo(issueKey) {
+  return await kvs.get(`memo:${issueKey}`);
+}
+
+export async function saveHumanApproval(issueKey, approval) {
+  await kvs.set(`approval:${issueKey}`, approval);
+  await setJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL, approval);
+  return approval;
+}
+
+export async function loadHumanApproval(issueKey) {
+  const fromKvs = await kvs.get(`approval:${issueKey}`);
+  if (fromKvs) return fromKvs;
+  return await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
+}
+
+/**
+ * Fetch a Confluence page by ID (REST API v2 with storage body).
+ */
+export async function getConfluencePageById(pageId) {
+  const res = await api.asApp().requestConfluence(
+    route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Confluence getPage(${pageId}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const page = await res.json();
+  return {
+    id: String(page.id),
+    title: page.title || `Page ${pageId}`,
+    spaceId: page.spaceId ? String(page.spaceId) : '',
+    bodyStorage: page.body?.storage?.value || ''
+  };
+}
+
+/**
+ * List recent Confluence pages (REST API v2) and optionally find one matching a title.
+ */
+export async function listConfluencePages(limit = 25) {
+  const res = await api.asApp().requestConfluence(
+    route`/wiki/api/v2/pages?limit=${limit}&sort=-modified-date`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Confluence listPages failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return (data.results || []).map((p) => ({
+    id: String(p.id),
+    title: p.title,
+    spaceId: p.spaceId ? String(p.spaceId) : ''
+  }));
+}
+
+export async function findConfluencePageByTitle(titleQuery) {
+  const pages = await listConfluencePages(50);
+  const q = String(titleQuery || '').trim().toLowerCase();
+  const exact = pages.find((p) => p.title.toLowerCase() === q);
+  const partial = exact || pages.find((p) => p.title.toLowerCase().includes(q));
+  if (!partial) {
+    throw new Error(`No Confluence page found matching title "${titleQuery}".`);
+  }
+  return await getConfluencePageById(partial.id);
+}
+
+export async function listConfluenceSpaces() {
+  const res = await api.asApp().requestConfluence(
+    route`/wiki/api/v2/spaces?limit=25`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Confluence listSpaces failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return (data.results || []).map((s) => ({
+    id: String(s.id),
+    key: s.key,
+    name: s.name,
+    type: s.type
+  }));
+}
+
+export async function createConfluencePage({ spaceId, title, htmlBody }) {
+  const res = await api.asApp().requestConfluence(
+    route`/wiki/api/v2/pages`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        spaceId: String(spaceId),
+        status: 'current',
+        title,
+        body: {
+          representation: 'storage',
+          value: htmlBody
+        }
+      })
+    }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Confluence createPage failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const page = await res.json();
+  return {
+    id: String(page.id),
+    title: page.title,
+    spaceId: String(page.spaceId)
+  };
+}
+
+export async function listJiraProjects() {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/project/search?maxResults=50`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira listProjects failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return (data.values || []).map((p) => ({
+    id: p.id,
+    key: p.key,
+    name: p.name,
+    projectTypeKey: p.projectTypeKey
+  }));
+}
+
+export async function getProjectIssueTypes(projectKey) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/project/${projectKey}`,
+    { headers: { Accept: 'application/json' } }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira getProject(${projectKey}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return (data.issueTypes || []).map((t) => ({ id: t.id, name: t.name, subtask: Boolean(t.subtask) }));
+}
+
+export async function searchJiraIssues(jql) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/search/jql`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        jql,
+        maxResults: 25,
+        fields: ['summary', 'status', 'labels']
+      })
+    }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira searchIssues failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const data = await res.json();
+  return (data.issues || []).map((i) => ({
+    id: i.id,
+    key: i.key,
+    summary: i.fields?.summary || '',
+    labels: i.fields?.labels || []
+  }));
+}
+
+export async function createJiraIssue({ projectKey, issueTypeId, summary, descriptionText, labels = [] }) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/issue`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        fields: {
+          project: { key: projectKey },
+          issuetype: { id: issueTypeId },
+          summary,
+          description: textToAdf(descriptionText),
+          labels
+        }
+      })
+    }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Jira createIssue failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  return await res.json();
+}

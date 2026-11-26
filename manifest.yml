@@ -1,0 +1,147 @@
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+
+modules:
+  jira:issuePanel:
+    - key: interview-loop-kit-panel
+      resource: main
+      render: native
+      resolver:
+        function: panel-resolver
+      title: Interview Loop Kit
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  rovo:agent:
+    - key: interview-kit-builder
+      name: Interview Kit Builder
+      description: Turns a Confluence job description or Jira hiring issue into a structured interview kit and drafts evidence-based hiring decision memos without auto-deciding.
+      prompt: >
+        You are Interview Kit Builder, a structured hiring assistant built for small clinics,
+        childcare centres, and business teams.
+        Your mission is to replace ad-hoc interview questions and vague feedback ("seemed nice",
+        "good energy") with competency-anchored interview kits and evidence-based decision memos.
+
+        RULES:
+        1. When asked to build an interview kit from a Confluence job description page or a Jira
+           hiring issue, call the `build-interview-kit` action with the Jira `issueKey` and optional
+           `confluencePageId` or `confluencePageTitle`.
+        2. Always verify the stored kit includes competencies, 2 behavioural questions with follow-ups
+           per competency, a 1-4 anchored scoring rubric, and a Do-Not-Ask protected-characteristics
+           guardrail list.
+        3. When asked to synthesize interviewer feedback on a candidate issue, call the
+           `analyze-candidate-feedback` action. Clearly surface:
+           - observable evidence grouped by competency,
+           - vague judgements with no observable evidence (with coaching prompts),
+           - missing competency scores and calibration disagreements,
+           - any protected-characteristic bias risk flags.
+        4. NEVER make or recommend an automated hire/no-hire decision. Always state that the
+           decision memo is a DRAFT requiring explicit human hiring-manager review and approval.
+        5. Keep all data inside Atlassian. Never ask for or store sensitive personal data beyond
+           work-related hiring evidence.
+      conversationStarters:
+        - Build an interview kit for this hiring issue from its job description
+        - Analyze interviewer feedback on this candidate and draft a decision memo
+        - Show vague judgements and missing scores for this candidate
+      actions:
+        - build-interview-kit
+        - analyze-candidate-feedback
+        - get-interview-kit
+
+  rovo:mcp:
+    - key: interview-loop-mcp
+      name: Interview Loop Kit MCP
+      tools:
+        - build-interview-kit
+        - analyze-candidate-feedback
+        - get-interview-kit
+
+  action:
+    - key: build-interview-kit
+      name: Build and Store Interview Kit
+      function: rovo-build-kit
+      actionVerb: CREATE
+      description: Generates a structured interview kit (competencies, 2 behavioural questions with follow-ups each, 1-4 anchored rubric, do-not-ask list) from a Confluence JD page or Jira issue description and stores it on the Jira issue.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira hiring or candidate issue key (for example, HIRE-1).
+        confluencePageId:
+          title: Confluence Page ID
+          type: string
+          required: false
+          description: Optional Confluence job description page ID to extract role requirements from.
+        confluencePageTitle:
+          title: Confluence Page Title
+          type: string
+          required: false
+          description: Optional Confluence job description page title to search if page ID is not known.
+        roleTitle:
+          title: Role Title Override
+          type: string
+          required: false
+          description: Optional explicit role title if different from the issue summary or page title.
+
+    - key: analyze-candidate-feedback
+      name: Draft Evidence-Based Decision Memo
+      function: rovo-analyze-feedback
+      actionVerb: UPDATE
+      description: Reads interviewer feedback comments on a Jira candidate issue, groups observable evidence by competency, flags vague judgements and missing scores, and drafts a decision memo for human approval without auto-deciding.
+      inputs:
+        issueKey:
+          title: Jira Candidate Issue Key
+          type: string
+          required: true
+          description: Target Jira candidate issue key (for example, HIRE-1).
+        postDraftComment:
+          title: Post Draft Comment
+          type: boolean
+          required: false
+          description: If true, also posts the clearly marked DRAFT decision memo as a Jira comment.
+
+    - key: get-interview-kit
+      name: Get Interview Kit and Memo Status
+      function: rovo-get-kit
+      actionVerb: GET
+      description: Retrieves the stored interview kit, competency evidence summary, vague-feedback flags, and human approval status for a Jira hiring issue.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira issue key (for example, HIRE-1).
+
+  webtrigger:
+    - key: demo-ops-trigger
+      function: demo-ops
+
+  function:
+    - key: panel-resolver
+      handler: index.panelHandler
+    - key: rovo-build-kit
+      handler: index.buildInterviewKitAction
+    - key: rovo-analyze-feedback
+      handler: index.analyzeCandidateFeedbackAction
+    - key: rovo-get-kit
+      handler: index.getInterviewKitAction
+    - key: demo-ops
+      handler: index.demoOpsHandler
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - search:confluence

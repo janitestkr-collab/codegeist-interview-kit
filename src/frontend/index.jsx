@@ -1,0 +1,871 @@
+import React, { useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Badge,
+  Box,
+  Button,
+  DynamicTable,
+  EmptyState,
+  Heading,
+  HelperMessage,
+  Inline,
+  Label,
+  List,
+  ListItem,
+  Lozenge,
+  SectionMessage,
+  Select,
+  Spinner,
+  Stack,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  Text,
+  TextArea,
+  Textfield,
+  xcss
+} from '@forge/react';
+import { invoke, rovo } from '@forge/bridge';
+
+const cardStyle = xcss({
+  padding: 'space.200',
+  backgroundColor: 'elevation.surface.raised',
+  borderRadius: 'border.radius.200',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderColor: 'color.border'
+});
+
+const subtleBoxStyle = xcss({
+  padding: 'space.150',
+  backgroundColor: 'elevation.surface.sunken',
+  borderRadius: 'border.radius.100'
+});
+
+const DECISION_OPTIONS = [
+  { label: 'Proceed to Offer (Human Approved)', value: 'PROCEED_TO_OFFER' },
+  { label: 'Request Follow-Up Interview', value: 'FOLLOW_UP_INTERVIEW' },
+  { label: 'Hold — Gather Missing Evidence', value: 'HOLD_MORE_EVIDENCE' },
+  { label: 'Do Not Proceed', value: 'DO_NOT_PROCEED' }
+];
+
+const SCORE_OPTIONS = [
+  { label: '1 — Below Bar (Concern / No Evidence)', value: '1' },
+  { label: '2 — Developing (Partial / Needs Coaching)', value: '2' },
+  { label: '3 — Meets Bar (Solid, Independent)', value: '3' },
+  { label: '4 — Exceeds Bar (Role Model / Multiplier)', value: '4' }
+];
+
+function statusLozengeAppearance(status) {
+  switch (status) {
+    case 'Strong Evidence':
+      return 'success';
+    case 'Calibration Gap':
+    case 'Score Without Evidence':
+      return 'moved';
+    case 'Missing Score':
+    case 'Below Bar Evidence':
+      return 'removed';
+    default:
+      return 'default';
+  }
+}
+
+function memoStatusBadge(memo, approval) {
+  if (approval) {
+    return { label: `Human Decision: ${approval.decision.replace(/_/g, ' ')}`, appearance: 'success' };
+  }
+  if (!memo) {
+    return { label: 'Memo Not Drafted', appearance: 'default' };
+  }
+  if (memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION') {
+    return { label: 'Draft — Ready for Human Approval', appearance: 'inprogress' };
+  }
+  return { label: 'Draft — Needs More Evidence', appearance: 'moved' };
+}
+
+const App = () => {
+  const [state, setState] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [rovoAvailable, setRovoAvailable] = useState(false);
+
+  // Kit builder inputs
+  const [selectedPageOption, setSelectedPageOption] = useState(null);
+  const [manualPageId, setManualPageId] = useState('');
+  const [roleOverride, setRoleOverride] = useState('');
+
+  // Quick structured feedback inputs
+  const [fbInterviewer, setFbInterviewer] = useState('');
+  const [fbCompOption, setFbCompOption] = useState(null);
+  const [fbScoreOption, setFbScoreOption] = useState(SCORE_OPTIONS[2]);
+  const [fbEvidence, setFbEvidence] = useState('');
+
+  // Human approval inputs
+  const [decisionOption, setDecisionOption] = useState(DECISION_OPTIONS[0]);
+  const [reviewerName, setReviewerName] = useState('');
+  const [rationale, setRationale] = useState('');
+
+  const loadState = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('getPanelState');
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Failed to load Interview Loop Kit state.');
+      } else {
+        setState(res);
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error communicating with Forge resolver.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadState();
+    rovo
+      .isEnabled()
+      .then((enabled) => setRovoAvailable(Boolean(enabled)))
+      .catch(() => setRovoAvailable(false));
+  }, []);
+
+  const handleBuildKit = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const pageId = manualPageId.trim() || selectedPageOption?.value || '';
+      const res = await invoke('buildKit', {
+        confluencePageId: pageId,
+        roleTitle: roleOverride.trim()
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Failed to build interview kit.');
+      } else {
+        setNotice(`Interview kit stored on ${res.issueKey} (${res.kit.competencies.length} competencies, 1-4 rubric, Do-Not-Ask guardrails).`);
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to generate interview kit.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAnalyzeFeedback = async (postDraftComment = false) => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('analyzeFeedback', { postDraftComment });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Failed to analyze feedback.');
+      } else {
+        const extra = res.postedCommentId ? ` Draft comment posted (#${res.postedCommentId}).` : '';
+        setNotice(`Draft decision memo updated for human review.${extra}`);
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to analyze interviewer feedback.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePostDraftComment = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('postDraftMemoComment');
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not post draft memo comment.');
+      } else {
+        setNotice(`Posted clearly marked DRAFT decision memo as Jira comment #${res.commentId}.`);
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error posting draft memo comment.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitFeedback = async () => {
+    if (!fbCompOption?.label || !fbScoreOption?.value || !fbEvidence.trim()) {
+      setErrorMsg('Please select a competency, choose a 1-4 score, and write observable behavioural evidence.');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('submitStructuredFeedback', {
+        interviewerName: fbInterviewer.trim() || 'Panel Interviewer',
+        competencyName: fbCompOption.label,
+        score: Number(fbScoreOption.value),
+        evidence: fbEvidence.trim()
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Failed to record structured feedback.');
+      } else {
+        setFbEvidence('');
+        setNotice('Structured feedback posted to Jira comments and evidence table refreshed.');
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to save feedback.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecordApproval = async () => {
+    if (!decisionOption?.value || rationale.trim().length < 10) {
+      setErrorMsg('Choose a human decision and write at least 10 characters of evidence-based rationale.');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('recordHumanApproval', {
+        decision: decisionOption.value,
+        reviewerName: reviewerName.trim() || 'Hiring Manager',
+        rationale: rationale.trim()
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Failed to record human approval.');
+      } else {
+        setNotice(`Human decision "${res.approval.decision.replace(/_/g, ' ')}" recorded on ${state?.issue?.key}.`);
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error recording human approval.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenRovo = async () => {
+    setErrorMsg(null);
+    try {
+      await rovo.open({
+        type: 'forge',
+        agentName: 'Interview Kit Builder',
+        agentKey: 'interview-kit-builder',
+        prompt: `Review Jira issue ${state?.issue?.key || ''} — build or refresh the structured interview kit and analyze interviewer feedback for evidence gaps.`
+      });
+    } catch (err) {
+      setNotice('Rovo Chat could not be opened on this site (Rovo may not be enabled on this plan). All kit & memo tools work directly inside this panel.');
+    }
+  };
+
+  if (loading) {
+    return (
+      <Box padding="space.200">
+        <Inline space="space.100" alignBlock="center">
+          <Spinner size="medium" />
+          <Text>Loading Interview Loop Kit...</Text>
+        </Inline>
+      </Box>
+    );
+  }
+
+  const issue = state?.issue;
+  const kit = state?.kit;
+  const memo = state?.memo;
+  const approval = state?.approval;
+  const badge = memoStatusBadge(memo, approval);
+
+  const pageOptions = [
+    { label: 'Use current Jira issue description (or linked JD ID)', value: '' },
+    ...(state?.confluencePages || []).map((p) => ({
+      label: `${p.title} (ID: ${p.id})`,
+      value: p.id
+    }))
+  ];
+
+  const competencyOptions = (kit?.competencies || []).map((c) => ({
+    label: c.name,
+    value: c.id
+  }));
+
+  const evidenceTableHead = {
+    cells: [
+      { key: 'competency', content: 'Competency' },
+      { key: 'scores', content: 'Scores (1-4)' },
+      { key: 'evidence', content: 'Observable Evidence' },
+      { key: 'status', content: 'Evidence Status' }
+    ]
+  };
+
+  const evidenceTableRows = (memo?.evidenceTable || []).map((row) => ({
+    key: row.competencyId,
+    cells: [
+      {
+        key: 'competency',
+        content: (
+          <Stack space="space.050">
+            <Text weight="bold">{row.competencyName}</Text>
+            <Text size="small">Owner: {row.interviewerRole}</Text>
+          </Stack>
+        )
+      },
+      {
+        key: 'scores',
+        content:
+          row.scores.length > 0 ? (
+            <Stack space="space.050">
+              <Text weight="bold">Avg: {row.averageScore} / 4</Text>
+              {row.scores.map((s, idx) => (
+                <Text key={idx} size="small">
+                  {s.interviewer}: {s.score}/4
+                </Text>
+              ))}
+            </Stack>
+          ) : (
+            <Lozenge appearance="removed">Missing</Lozenge>
+          )
+      },
+      {
+        key: 'evidence',
+        content:
+          row.observableEvidence.length > 0 ? (
+            <Stack space="space.050">
+              {row.observableEvidence.map((ev, idx) => (
+                <Text key={idx} size="small">
+                  • ({ev.interviewer}) {ev.quote}
+                </Text>
+              ))}
+            </Stack>
+          ) : (
+            <Text size="small">No concrete behavioural evidence recorded yet.</Text>
+          )
+      },
+      {
+        key: 'status',
+        content: (
+          <Stack space="space.050">
+            <Lozenge appearance={statusLozengeAppearance(row.status)}>{row.status}</Lozenge>
+            {row.vagueNotesCount > 0 ? (
+              <Text size="small">{row.vagueNotesCount} vague note(s)</Text>
+            ) : null}
+          </Stack>
+        )
+      }
+    ]
+  }));
+
+  return (
+    <Box padding="space.150">
+      <Stack space="space.200">
+        {/* Header Bar */}
+        <Box xcss={cardStyle}>
+          <Stack space="space.150">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Stack space="space.050">
+                <Heading size="medium">Interview Loop Kit</Heading>
+                <Text size="small">
+                  Structured hiring for clinics, childcare centres &amp; business teams — stored 100% inside Atlassian.
+                </Text>
+              </Stack>
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                <Lozenge appearance={kit ? 'success' : 'default'}>
+                  {kit ? `Kit Ready (${kit.competencies.length} Competencies)` : 'No Kit Yet'}
+                </Lozenge>
+                <Lozenge appearance={badge.appearance}>{badge.label}</Lozenge>
+              </Inline>
+            </Inline>
+
+            <Inline space="space.100" shouldWrap>
+              <Button appearance="primary" isDisabled={busy} onClick={handleBuildKit}>
+                {kit ? 'Refresh Interview Kit' : 'Build Interview Kit'}
+              </Button>
+              <Button appearance="default" isDisabled={busy} onClick={() => handleAnalyzeFeedback(false)}>
+                Analyze Feedback &amp; Draft Memo
+              </Button>
+              <Button appearance="subtle" isDisabled={busy} onClick={handleOpenRovo}>
+                {rovoAvailable ? 'Open Rovo Agent: Interview Kit Builder' : 'Launch Rovo Agent'}
+              </Button>
+              <Button appearance="subtle" isDisabled={busy} onClick={loadState}>
+                Reload
+              </Button>
+            </Inline>
+          </Stack>
+        </Box>
+
+        {errorMsg ? (
+          <SectionMessage appearance="error" title="Action could not be completed">
+            <Text>{errorMsg}</Text>
+          </SectionMessage>
+        ) : null}
+
+        {notice ? (
+          <SectionMessage appearance="success" title="Updated">
+            <Text>{notice}</Text>
+          </SectionMessage>
+        ) : null}
+
+        <Tabs id="interview-loop-tabs">
+          <TabList>
+            <Tab>1. Interview Kit</Tab>
+            <Tab>
+              2. Evidence Table{' '}
+              {memo ? (
+                <Badge appearance={memo.vagueJudgementFlags.length > 0 ? 'important' : 'default'}>
+                  {memo.vagueJudgementFlags.length}
+                </Badge>
+              ) : null}
+            </Tab>
+            <Tab>3. Decision Memo &amp; Approval</Tab>
+          </TabList>
+
+          {/* TAB 1: INTERVIEW KIT */}
+          <TabPanel>
+            <Box paddingBlockStart="space.200">
+              <Stack space="space.200">
+                {/* Source Picker */}
+                <Box xcss={subtleBoxStyle}>
+                  <Stack space="space.150">
+                    <Heading size="xsmall">Build Kit From Job Description</Heading>
+                    <Label labelFor="jd-page-select">Confluence Job Description Page</Label>
+                    <Select
+                      inputId="jd-page-select"
+                      options={pageOptions}
+                      value={selectedPageOption || pageOptions[0]}
+                      onChange={(opt) => setSelectedPageOption(opt)}
+                    />
+                    <Inline space="space.150" shouldWrap>
+                      <Box>
+                        <Label labelFor="manual-page-id">Or Confluence Page ID</Label>
+                        <Textfield
+                          id="manual-page-id"
+                          value={manualPageId}
+                          onChange={(e) => setManualPageId(e.target.value)}
+                          placeholder="e.g. 131073"
+                        />
+                      </Box>
+                      <Box>
+                        <Label labelFor="role-override">Role Title Override (Optional)</Label>
+                        <Textfield
+                          id="role-override"
+                          value={roleOverride}
+                          onChange={(e) => setRoleOverride(e.target.value)}
+                          placeholder="e.g. Clinic Operations Coordinator"
+                        />
+                      </Box>
+                    </Inline>
+                    <HelperMessage>
+                      If left blank, automatically uses any "Confluence JD Page ID" in the Jira description or falls back to the Jira issue description.
+                    </HelperMessage>
+                  </Stack>
+                </Box>
+
+                {!kit ? (
+                  <EmptyState
+                    header="No interview kit generated yet"
+                    description="Select a Confluence job description page (or use this Jira issue's description) and click Build Interview Kit to generate competencies, behavioural questions, a 1-4 scoring rubric, and Do-Not-Ask guardrails."
+                    primaryAction={
+                      <Button appearance="primary" isDisabled={busy} onClick={handleBuildKit}>
+                        Build Interview Kit
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <Stack space="space.200">
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.100">
+                        <Inline spread="space-between" alignBlock="center" shouldWrap>
+                          <Heading size="small">{kit.roleTitle}</Heading>
+                          <Lozenge appearance="new">{kit.workplaceSetting}</Lozenge>
+                        </Inline>
+                        <Text size="small">
+                          Source: {kit.source?.type === 'confluence-page' ? `Confluence Page "${kit.source.title}" (ID ${kit.source.ref})` : `Jira Issue ${kit.source?.ref}`}
+                        </Text>
+                        <Text size="small">{kit.dataResidency}</Text>
+                      </Stack>
+                    </Box>
+
+                    {/* Competencies + 2 Behavioural Questions + 1-4 Rubric */}
+                    {kit.competencies.map((comp) => (
+                      <Box key={comp.id} xcss={cardStyle}>
+                        <Stack space="space.150">
+                          <Inline spread="space-between" alignBlock="center" shouldWrap>
+                            <Heading size="xsmall">
+                              {comp.order}. {comp.name}
+                            </Heading>
+                            <Lozenge appearance="inprogress">Suggested Owner: {comp.interviewerRole}</Lozenge>
+                          </Inline>
+                          <Text>{comp.summary}</Text>
+
+                          <Heading size="xxsmall">Behavioural Questions &amp; Follow-Ups</Heading>
+                          {comp.questions.map((q, qIdx) => (
+                            <Box key={q.id} xcss={subtleBoxStyle}>
+                              <Stack space="space.075">
+                                <Text weight="bold">
+                                  Q{qIdx + 1}: {q.prompt}
+                                </Text>
+                                <List type="unordered">
+                                  {q.followUps.map((fu, fuIdx) => (
+                                    <ListItem key={fuIdx}>Follow-up: {fu}</ListItem>
+                                  ))}
+                                </List>
+                                <Text size="small">Look for: {q.lookFor}</Text>
+                              </Stack>
+                            </Box>
+                          ))}
+
+                          <Heading size="xxsmall">1–4 Anchored Scoring Rubric</Heading>
+                          <DynamicTable
+                            head={{
+                              cells: [
+                                { key: 'score', content: 'Score' },
+                                { key: 'anchor', content: 'Observable Behavioural Anchor' }
+                              ]
+                            }}
+                            rows={[1, 2, 3, 4].map((lvl) => ({
+                              key: `${comp.id}-lvl-${lvl}`,
+                              cells: [
+                                {
+                                  key: 'score',
+                                  content: (
+                                    <Lozenge appearance={lvl >= 3 ? 'success' : lvl === 2 ? 'moved' : 'removed'}>
+                                      {lvl} / 4
+                                    </Lozenge>
+                                  )
+                                },
+                                { key: 'anchor', content: comp.rubric[lvl] }
+                              ]
+                            }))}
+                          />
+                        </Stack>
+                      </Box>
+                    ))}
+
+                    {/* Do Not Ask Guardrail */}
+                    <SectionMessage appearance="warning" title="Do Not Ask — Protected Characteristics Guardrail">
+                      <Stack space="space.100">
+                        <Text>
+                          Keep every interview focused strictly on job-relevant competencies and published schedule requirements. Avoid these legally risky questions:
+                        </Text>
+                        <DynamicTable
+                          head={{
+                            cells: [
+                              { key: 'cat', content: 'Protected Area' },
+                              { key: 'avoid', content: 'Do NOT Ask' },
+                              { key: 'safe', content: 'Ask This Instead' }
+                            ]
+                          }}
+                          rows={kit.doNotAsk.map((item, idx) => ({
+                            key: `dna-${idx}`,
+                            cells: [
+                              { key: 'cat', content: <Text weight="bold">{item.category}</Text> },
+                              { key: 'avoid', content: item.avoid },
+                              { key: 'safe', content: item.askInstead }
+                            ]
+                          }))}
+                        />
+                      </Stack>
+                    </SectionMessage>
+                  </Stack>
+                )}
+              </Stack>
+            </Box>
+          </TabPanel>
+
+          {/* TAB 2: EVIDENCE TABLE & FLAGS */}
+          <TabPanel>
+            <Box paddingBlockStart="space.200">
+              <Stack space="space.200">
+                {!memo ? (
+                  <EmptyState
+                    header="Feedback has not been analyzed yet"
+                    description={`Found ${state?.commentCount || 0} Jira comment(s) on ${issue?.key || 'this issue'}. Click below to group observable evidence by competency, flag vague judgements, and detect missing scores.`}
+                    primaryAction={
+                      <Button appearance="primary" isDisabled={busy} onClick={() => handleAnalyzeFeedback(false)}>
+                        Analyze Feedback Comments
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <Stack space="space.200">
+                    <SectionMessage
+                      appearance={memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION' ? 'success' : 'warning'}
+                      title={
+                        memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION'
+                          ? 'Evidence Complete — Ready for Human Review'
+                          : 'Evidence Gaps Detected Before Human Decision'
+                      }
+                    >
+                      <Text>{memo.summaryBanner}</Text>
+                    </SectionMessage>
+
+                    {/* Protected-Characteristic Bias Flags */}
+                    {memo.biasRiskFlags.length > 0 ? (
+                      <SectionMessage appearance="error" title="High Severity: Protected-Characteristic Bias Risk Detected">
+                        <List type="unordered">
+                          {memo.biasRiskFlags.map((b, idx) => (
+                            <ListItem key={idx}>
+                              [{b.category}] {b.interviewer}: "{b.excerpt}" — {b.guidance}
+                            </ListItem>
+                          ))}
+                        </List>
+                      </SectionMessage>
+                    ) : null}
+
+                    {/* Evidence Table */}
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.100">
+                        <Heading size="small">Competency Evidence Matrix</Heading>
+                        <DynamicTable head={evidenceTableHead} rows={evidenceTableRows} />
+                      </Stack>
+                    </Box>
+
+                    {/* Vague Judgement Flags */}
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.100">
+                        <Heading size="small">
+                          Flagged Vague Judgements Without Observable Evidence ({memo.vagueJudgementFlags.length})
+                        </Heading>
+                        {memo.vagueJudgementFlags.length === 0 ? (
+                          <Text>No unsupported subjective judgements detected across interviewer comments.</Text>
+                        ) : (
+                          <DynamicTable
+                            head={{
+                              cells: [
+                                { key: 'who', content: 'Interviewer' },
+                                { key: 'phrase', content: 'Flagged Pattern' },
+                                { key: 'excerpt', content: 'Comment Excerpt' },
+                                { key: 'coach', content: 'How to Fix' }
+                              ]
+                            }}
+                            rows={memo.vagueJudgementFlags.map((f, idx) => ({
+                              key: `vf-${idx}`,
+                              cells: [
+                                { key: 'who', content: f.interviewer },
+                                {
+                                  key: 'phrase',
+                                  content: <Lozenge appearance="moved">{f.phrase}</Lozenge>
+                                },
+                                { key: 'excerpt', content: `"${f.excerpt}"` },
+                                { key: 'coach', content: f.coachingPrompt }
+                              ]
+                            }))}
+                          />
+                        )}
+                      </Stack>
+                    </Box>
+
+                    {/* Missing Scores & Calibration Gaps */}
+                    {memo.missingScores.length > 0 || memo.calibrationGaps.length > 0 ? (
+                      <SectionMessage appearance="warning" title="Missing Scores & Calibration Disagreements">
+                        <List type="unordered">
+                          {memo.missingScores.map((m) => (
+                            <ListItem key={m.competencyId}>
+                              Missing Score — {m.competencyName} (Owner: {m.suggestedOwner}): {m.reason}
+                            </ListItem>
+                          ))}
+                          {memo.calibrationGaps.map((g) => (
+                            <ListItem key={g.competencyId}>
+                              Calibration Gap — {g.competencyName}: {g.note}
+                            </ListItem>
+                          ))}
+                        </List>
+                      </SectionMessage>
+                    ) : null}
+                  </Stack>
+                )}
+
+                {/* Structured Feedback Entry Form */}
+                {kit ? (
+                  <Box xcss={subtleBoxStyle}>
+                    <Stack space="space.150">
+                      <Heading size="xsmall">Add Structured Interviewer Feedback (Posts as Jira Comment)</Heading>
+                      <Inline space="space.150" shouldWrap>
+                        <Box>
+                          <Label labelFor="fb-interviewer">Interviewer Name / Role</Label>
+                          <Textfield
+                            id="fb-interviewer"
+                            value={fbInterviewer}
+                            onChange={(e) => setFbInterviewer(e.target.value)}
+                            placeholder="e.g. Dr. Hannah Sato (Clinical Lead)"
+                          />
+                        </Box>
+                        <Box>
+                          <Label labelFor="fb-comp">Competency</Label>
+                          <Select
+                            inputId="fb-comp"
+                            options={competencyOptions}
+                            value={fbCompOption || competencyOptions[0]}
+                            onChange={(opt) => setFbCompOption(opt)}
+                          />
+                        </Box>
+                        <Box>
+                          <Label labelFor="fb-score">1–4 Rubric Score</Label>
+                          <Select
+                            inputId="fb-score"
+                            options={SCORE_OPTIONS}
+                            value={fbScoreOption}
+                            onChange={(opt) => setFbScoreOption(opt)}
+                          />
+                        </Box>
+                      </Inline>
+                      <Label labelFor="fb-evidence">Observable Behavioural Evidence (Situation, Action, Outcome)</Label>
+                      <TextArea
+                        id="fb-evidence"
+                        value={fbEvidence}
+                        onChange={(e) => setFbEvidence(e.target.value)}
+                        placeholder="Describe a specific example the candidate gave, what action they took, and the measurable outcome..."
+                      />
+                      <Button appearance="default" isDisabled={busy} onClick={handleSubmitFeedback}>
+                        Submit Structured Feedback &amp; Re-Analyze
+                      </Button>
+                    </Stack>
+                  </Box>
+                ) : null}
+              </Stack>
+            </Box>
+          </TabPanel>
+
+          {/* TAB 3: DECISION MEMO & HUMAN APPROVAL */}
+          <TabPanel>
+            <Box paddingBlockStart="space.200">
+              <Stack space="space.200">
+                <SectionMessage appearance="information" title="Human-in-the-Loop Policy: Auto-Decision Disabled">
+                  <Text>
+                    Interview Loop Kit never makes hiring decisions automatically. It drafts an evidence summary and highlights gaps so a human hiring manager can make and record an accountable decision.
+                  </Text>
+                </SectionMessage>
+
+                {!memo ? (
+                  <EmptyState
+                    header="No draft decision memo yet"
+                    description="Run Analyze Feedback & Draft Memo first to synthesize interviewer comments into an evidence-based draft."
+                    primaryAction={
+                      <Button appearance="primary" isDisabled={busy} onClick={() => handleAnalyzeFeedback(false)}>
+                        Draft Decision Memo
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <Stack space="space.200">
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.150">
+                        <Inline spread="space-between" alignBlock="center" shouldWrap>
+                          <Heading size="small">Draft Decision Memo — {memo.candidateName}</Heading>
+                          <Lozenge appearance={badge.appearance}>{badge.label}</Lozenge>
+                        </Inline>
+                        <Text size="small">
+                          Role: {memo.roleTitle} | Comments Analyzed: {memo.feedbackCommentCount} | Interviewers: {memo.interviewerCount}
+                        </Text>
+
+                        <Heading size="xxsmall">Evidence-Backed Strengths</Heading>
+                        {memo.strengths.length > 0 ? (
+                          <List type="unordered">
+                            {memo.strengths.map((s, idx) => (
+                              <ListItem key={idx}>{s}</ListItem>
+                            ))}
+                          </List>
+                        ) : (
+                          <Text size="small">No competency currently meets bar (&gt;=3/4) with verified observable evidence.</Text>
+                        )}
+
+                        <Heading size="xxsmall">Concerns, Gaps &amp; Unresolved Flags</Heading>
+                        {memo.concernsAndGaps.length > 0 ? (
+                          <List type="unordered">
+                            {memo.concernsAndGaps.map((c, idx) => (
+                              <ListItem key={idx}>{c}</ListItem>
+                            ))}
+                          </List>
+                        ) : (
+                          <Text size="small">No major competency gaps flagged.</Text>
+                        )}
+
+                        {memo.recommendedFollowUpQuestions.length > 0 ? (
+                          <Stack space="space.075">
+                            <Heading size="xxsmall">Suggested Follow-Up Questions for Debrief / Next Round</Heading>
+                            <List type="unordered">
+                              {memo.recommendedFollowUpQuestions.map((q, idx) => (
+                                <ListItem key={idx}>
+                                  {q.competencyName} ({q.reason}): {q.question}
+                                </ListItem>
+                              ))}
+                            </List>
+                          </Stack>
+                        ) : null}
+
+                        <Inline space="space.100">
+                          <Button appearance="default" isDisabled={busy} onClick={handlePostDraftComment}>
+                            Post Draft Memo as Jira Comment
+                          </Button>
+                        </Inline>
+                      </Stack>
+                    </Box>
+
+                    {/* Recorded Human Decision or Approval Form */}
+                    {approval ? (
+                      <SectionMessage appearance="success" title={`Human Decision Recorded: ${approval.decision.replace(/_/g, ' ')}`}>
+                        <Stack space="space.050">
+                          <Text>Reviewer: {approval.reviewerName} (Account: {approval.reviewerAccountId})</Text>
+                          <Text>Timestamp: {approval.approvedAt}</Text>
+                          <Text>Rationale: {approval.rationale}</Text>
+                        </Stack>
+                      </SectionMessage>
+                    ) : null}
+
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.150">
+                        <Heading size="xsmall">Record Human Hiring Manager Decision</Heading>
+                        <Inline space="space.150" shouldWrap>
+                          <Box>
+                            <Label labelFor="human-decision">Human Decision</Label>
+                            <Select
+                              inputId="human-decision"
+                              options={DECISION_OPTIONS}
+                              value={decisionOption}
+                              onChange={(opt) => setDecisionOption(opt)}
+                            />
+                          </Box>
+                          <Box>
+                            <Label labelFor="reviewer-name">Approving Manager Name</Label>
+                            <Textfield
+                              id="reviewer-name"
+                              value={reviewerName}
+                              onChange={(e) => setReviewerName(e.target.value)}
+                              placeholder="e.g. Marcus Bennett, Practice Manager"
+                            />
+                          </Box>
+                        </Inline>
+                        <Label labelFor="decision-rationale">Evidence-Based Human Rationale</Label>
+                        <TextArea
+                          id="decision-rationale"
+                          value={rationale}
+                          onChange={(e) => setRationale(e.target.value)}
+                          placeholder="Summarize why you are proceeding, requesting follow-up on unscored competencies, or declining based on observed evidence..."
+                        />
+                        <Button appearance="primary" isDisabled={busy} onClick={handleRecordApproval}>
+                          Approve &amp; Record Human Decision
+                        </Button>
+                      </Stack>
+                    </Box>
+                  </Stack>
+                )}
+              </Stack>
+            </Box>
+          </TabPanel>
+        </Tabs>
+      </Stack>
+    </Box>
+  );
+};
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
