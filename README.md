@@ -3,9 +3,9 @@
 Structured interview kits and evidence-based hiring decision memos built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (Category: **Apps for Business Teams**; Bonus Tracks: **Best Agents — Rovo** and **Best App with Atlassian MCP (`rovo:mcp`)**).
 
 - **Live Demo Video:** `<YOUTUBE_DEMO_URL>` *(local copy: `docs/demo.mp4`)*
-- **Forge Installation Link (for Judges):** `<FORGE_INSTALL_LINK>`
-- **Source Repository:** `<PUBLIC_GITHUB_REPO_URL>`
-- **License:** [MIT](./LICENSE) · **Changelog:** [CHANGELOG.md](./CHANGELOG.md) · **Third-Party Agent Skill:** [SKILL.md](./SKILL.md)
+- **Forge Installation Link (for Judges — Jira & Confluence, Production v2.0.0):** [Install Interview Loop Kit](https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&product=jira&product=confluence)
+- **Source Repository:** `https://github.com/janitestkr-collab/codegeist-interview-kit` *(local repo prepared; publish when ready)*
+- **License:** [MIT](./LICENSE) · **Privacy Policy:** [PRIVACY.md](./PRIVACY.md) · **Changelog:** [CHANGELOG.md](./CHANGELOG.md) · **Third-Party Agent Skill:** [SKILL.md](./SKILL.md)
 
 ---
 
@@ -29,23 +29,23 @@ Small clinics (pediatric, dental, family care), childcare centres, and lean busi
    - **Rovo Agent (`interview-kit-builder`):** Launches directly from the Jira panel (`@forge/bridge` `rovo.open`) or Rovo Chat with confirmation-gated action execution.
    - **Atlassian MCP (`interview-loop-mcp`):** Exposes `build-interview-kit`, `analyze-candidate-feedback`, and `get-interview-kit` via Forge's `rovo:mcp` module, paired with an open-source [SKILL.md](./SKILL.md) for third-party MCP agents.
 5. **Privacy & Runs on Atlassian:**
-   - Zero `permissions.external`, zero webtriggers, zero third-party LLM APIs. Verified **eligible for the Runs on Atlassian program** (`forge eligibility`, `v2.3.0`).
+   - Zero `permissions.external`, zero webtriggers, zero third-party LLM APIs. Verified **eligible for the Runs on Atlassian program** (`forge eligibility`, Production `v2.0.0`). See [PRIVACY.md](./PRIVACY.md).
 
 ---
 
-## Screenshots (Live Atlassian Cloud Verification)
+## Screenshots (Live Atlassian Cloud Verification — `Clinic Hiring Loop` / Production `v2.0.0`)
 
-| Jira Issue Panel Overview | Competency Evidence Matrix |
+| Jira Issue Panel Overview (`HIRE-1`) | Competency Evidence Matrix (`HIRE-1`) |
 | --- | --- |
-| ![Jira Issue Panel Overview](docs/screens/02-clsd6-panel-overview.png) | ![Competency Evidence Matrix](docs/screens/05-clsd6-evidence-table.png) |
+| ![Jira Issue Panel Overview](docs/screens/02-hire1-panel-overview.png) | ![Competency Evidence Matrix](docs/screens/05-hire1-evidence-table.png) |
 
-| Vague Feedback & Missing-Score Flags | Live Rovo Agent (`Interview Kit Builder`) |
+| Vague Feedback & Missing-Score Flags (`HIRE-1`) | Live Rovo Agent (`Interview Kit Builder` on `HIRE-2`) |
 | --- | --- |
-| ![Vague Feedback Flags](docs/screens/06-clsd6-vague-flags.png) | ![Live Rovo Agent](docs/screens/11-rovo-agent-response.png) |
+| ![Vague Feedback Flags](docs/screens/06-hire1-vague-flags.png) | ![Live Rovo Agent](docs/screens/11-rovo-agent-response.png) |
 
-| Human-in-the-Loop Approval (No Auto-Decision) | 2-Point Calibration Split Detection |
+| Human-in-the-Loop Approval (`HIRE-1`, No Auto-Decision) | 2-Point Calibration Split Detection (`HIRE-2`) |
 | --- | --- |
-| ![Human Approval Recorded](docs/screens/08-clsd6-human-approved.png) | ![Calibration Split Detection](docs/screens/09-clsd7-calibration-split.png) |
+| ![Human Approval Recorded](docs/screens/08-hire1-human-approved.png) | ![Calibration Split Detection](docs/screens/09-hire2-calibration-split.png) |
 
 ---
 

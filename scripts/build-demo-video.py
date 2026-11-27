@@ -263,7 +263,7 @@ def render_architecture(slide, idx, total):
 
     # Bottom verification badge strip
     d.rounded_rectangle([70, 740, 1850, 880], radius=14, fill=(20, 44, 36), outline=GREEN, width=2)
-    d.text((100, 764), "VERIFIED LIVE ON ATLASSIAN CLOUD  (Version 2.3.0  •  Eligible for Runs on Atlassian)", font=F_H2, fill=GREEN)
+    d.text((100, 764), "VERIFIED LIVE ON ATLASSIAN CLOUD  (Production v2.0.0  •  Eligible for Runs on Atlassian)", font=F_H2, fill=GREEN)
     d.text((100, 814), "Zero external egress   |   @forge/kvs + Jira issue properties   |   $0 free-tier usage   |   MIT Open Source", font=F_MONO, fill=WHITE)
     return img
 

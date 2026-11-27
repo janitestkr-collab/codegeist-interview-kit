@@ -13,7 +13,7 @@
       "bullets": [
         "Built for small clinics, childcare centres, and lean business teams",
         "Forge UI Kit Panel  +  Rovo Agent (Interview Kit Builder)  +  Atlassian MCP (rovo:mcp)",
-        "Runs on Atlassian eligible (v2.3.0)  •  Zero external egress  •  Human-in-the-loop only"
+        "Production v2.0.0  •  Runs on Atlassian Eligible  •  Zero external egress  •  Human-in-the-loop only"
       ]
     },
     {
@@ -54,67 +54,67 @@
       "caption": "Oakridge Pediatric Clinic (fictional) publishes its Clinic Operations & Family Care Coordinator JD in Confluence (Page ID 3538952)."
     },
     {
-      "id": "03-clsd6-panel",
+      "id": "03-hire1-panel",
       "type": "screen",
-      "image": "screens/02-clsd6-panel-overview.png",
+      "image": "screens/02-hire1-panel-overview.png",
       "duration": 10,
       "step": "STEP 2 / 7  •  JIRA ISSUE PANEL (FORGE UI KIT)",
-      "headline": "Native Interview Loop Kit Panel Inside Jira (CLSD-6)",
-      "caption": "Opening the Forge UI Kit panel on candidate Priya Nair shows Kit Ready (4 competencies), Draft status, and a one-click Rovo Agent launcher."
+      "headline": "Native Interview Loop Kit Panel in Clinic Hiring Loop (HIRE-1)",
+      "caption": "Opening the Production Forge UI Kit panel on candidate Priya Nair shows Kit Ready (4 competencies), Draft status, and a one-click Rovo Agent launcher."
     },
     {
-      "id": "04-clsd6-questions",
+      "id": "04-hire1-questions",
       "type": "screen",
-      "image": "screens/03-clsd6-kit-rubric.png",
+      "image": "screens/03-hire1-kit-rubric.png",
       "duration": 11,
       "step": "STEP 2 / 7  •  ROLE-ANCHORED QUESTIONS",
       "headline": "2 Behavioural Questions & Follow-Up Probes Per Competency",
-      "caption": "Extracted JD signals (scheduling, intake, EHR, records) anchor every competency with STAR-style questions, follow-ups, and Look-For criteria."
+      "caption": "Extracted JD signals (safety, hygiene, scheduling, EHR) anchor every competency with STAR-style questions, follow-ups, and Look-For criteria."
     },
     {
-      "id": "05-clsd6-rubric",
+      "id": "05-hire1-rubric",
       "type": "screen",
-      "image": "screens/03b-clsd6-rubric-table.png",
+      "image": "screens/03b-hire1-rubric-table.png",
       "duration": 11,
       "step": "STEP 2 / 7  •  1–4 ANCHORED SCORING RUBRIC",
       "headline": "Concrete 1–4 Behavioural Anchors & Suggested Owners",
       "caption": "Every competency gets clear 1/4 to 4/4 scoring anchors and a suggested interviewer owner (Clinical Lead, Practice Manager, Operations)."
     },
     {
-      "id": "06-clsd6-do-not-ask",
+      "id": "06-hire1-do-not-ask",
       "type": "screen",
-      "image": "screens/04-clsd6-do-not-ask.png",
+      "image": "screens/04-hire1-do-not-ask.png",
       "duration": 11,
       "step": "STEP 3 / 7  •  BUILT-IN COMPLIANCE GUARDRAIL",
       "headline": "Do Not Ask — Protected Characteristics Guardrail",
       "caption": "Every kit warns interviewers away from age, family/pregnancy, health, religion, origin, and finance questions — and supplies safe alternatives."
     },
     {
-      "id": "07-clsd6-evidence",
+      "id": "07-hire1-evidence",
       "type": "screen",
-      "image": "screens/05-clsd6-evidence-table.png",
+      "image": "screens/05-hire1-evidence-table.png",
       "duration": 12,
-      "step": "STEP 4 / 7  •  EVIDENCE TABLE (CLSD-6)",
+      "step": "STEP 4 / 7  •  EVIDENCE TABLE (HIRE-1)",
       "headline": "Group Observable Evidence & Spot Missing Scores",
       "caption": "Analyzing 3 Jira comments groups concrete examples (allergy wristband check, parent de-escalation) and flags Scheduling & Documentation as Missing."
     },
     {
-      "id": "08-clsd6-vague",
+      "id": "08-hire1-vague",
       "type": "screen",
-      "image": "screens/06-clsd6-vague-flags.png",
+      "image": "screens/06-hire1-vague-flags.png",
       "duration": 12,
       "step": "STEP 4 / 7  •  ANTI-VAGUE-FEEDBACK COACHING",
       "headline": "Flag \"Seemed Nice\" & \"Natural Fit\" With Fix Guidance",
       "caption": "Unsupported impressions are flagged verbatim with coaching prompts telling interviewers what observable behaviour to provide instead."
     },
     {
-      "id": "09-clsd7-calibration",
+      "id": "09-hire2-calibration",
       "type": "screen",
-      "image": "screens/09-clsd7-calibration-split.png",
+      "image": "screens/09-hire2-calibration-split.png",
       "duration": 13,
-      "step": "STEP 5 / 7  •  CALIBRATION GAP DETECTION (CLSD-7)",
+      "step": "STEP 5 / 7  •  CALIBRATION GAP DETECTION (HIRE-2)",
       "headline": "Catch 2-Point Score Disagreements Before Debrief",
-      "caption": "On Jordan Alvarez, Dr. Sato scored Safety 2/4 (skipped wipe-down logs) while a manager gave 4/4 on \"gut feeling.\" The app flags a Calibration Gap."
+      "caption": "On Jordan Alvarez (HIRE-2), Dr. Sato scored Safety 2/4 (skipped wipe-down logs) while a manager gave 4/4 on \"gut feeling.\" The app flags a Calibration Gap."
     },
     {
       "id": "10-rovo-open",
@@ -123,7 +123,7 @@
       "duration": 11,
       "step": "STEP 6 / 7  •  ROVO AGENT (INTERVIEW KIT BUILDER)",
       "headline": "Launch Interview Kit Builder Directly From Jira",
-      "caption": "Clicking Open Rovo Agent invokes rovo.open() with live issue context; Rovo prompts the user to confirm before running our two Forge actions."
+      "caption": "Clicking Open Rovo Agent invokes rovo.open() with live HIRE-2 context; Rovo prompts the user to confirm before running our two Forge actions."
     },
     {
       "id": "11-rovo-response",
@@ -132,43 +132,43 @@
       "duration": 12,
       "step": "STEP 6 / 7  •  LIVE ROVO AGENT SYNTHESIS",
       "headline": "Rovo Executes Forge Actions & Summarizes Evidence Gaps",
-      "caption": "After confirmation, Interview Kit Builder runs build-interview-kit and analyze-candidate-feedback and surfaces the calibration split and missing score."
+      "caption": "After confirmation, Interview Kit Builder runs build-interview-kit and analyze-candidate-feedback on HIRE-2 and surfaces the calibration split and missing score."
     },
     {
-      "id": "12-rovo-clsd6",
+      "id": "12-rovo-hire1",
       "type": "screen",
-      "image": "screens/12-rovo-clsd6-summary.png",
+      "image": "screens/12-rovo-hire1-summary.png",
       "duration": 10,
       "step": "STEP 6 / 7  •  SHARED STATE ACROSS PANEL & ROVO",
       "headline": "Consistent Kit & Approval Context Across Jira & Rovo",
-      "caption": "On CLSD-6, Rovo Agent reads the exact same Confluence JD kit and Jira feedback while the Jira panel reflects the human decision stored in KVS."
+      "caption": "On HIRE-1, Rovo Agent reads the exact same Confluence JD kit and Jira feedback while the Jira panel reflects the human decision stored in KVS."
     },
     {
-      "id": "13-clsd6-draft-memo",
+      "id": "13-hire1-draft-memo",
       "type": "screen",
-      "image": "screens/07-clsd6-draft-memo.png",
+      "image": "screens/07-hire1-draft-memo.png",
       "duration": 11,
       "step": "STEP 7 / 7  •  DRAFT DECISION MEMO (NO AUTO-DECISIONS)",
       "headline": "Hard Guardrail: Auto-Decision Is Permanently Disabled",
       "caption": "Tab 3 synthesizes evidence-backed strengths, gaps, and follow-up questions as DRAFT_PENDING_HUMAN_APPROVAL. The app never makes hiring decisions."
     },
     {
-      "id": "14-clsd6-comment",
+      "id": "14-hire1-comment",
       "type": "screen",
-      "image": "screens/07b-clsd6-draft-comment.png",
+      "image": "screens/07b-hire1-draft-comment.png",
       "duration": 9,
       "step": "STEP 7 / 7  •  TRANSPARENT AUDIT TRAIL",
       "headline": "Optional Draft Memo Posted as a Jira Comment",
-      "caption": "Teams can post a clearly labeled [INTERVIEW LOOP KIT — DRAFT DECISION MEMO] comment; re-running analysis automatically ignores app drafts."
+      "caption": "Teams can post a clearly labeled [INTERVIEW LOOP KIT — DRAFT DECISION MEMO] comment on HIRE-1; re-running analysis automatically ignores app drafts."
     },
     {
-      "id": "15-clsd6-approved",
+      "id": "15-hire1-approved",
       "type": "screen",
-      "image": "screens/08-clsd6-human-approved.png",
+      "image": "screens/08-hire1-human-approved.png",
       "duration": 12,
       "step": "STEP 7 / 7  •  ACCOUNTABLE HUMAN APPROVAL",
       "headline": "Human Manager Reviews Gaps & Records Final Decision",
-      "caption": "Marcus Bennett enters an evidence-based rationale and records PROCEED TO OFFER with Atlassian Account ID and UTC timestamp in KVS + Jira properties."
+      "caption": "Marcus Bennett enters an evidence-based rationale and records PROCEED TO OFFER on HIRE-1 with Atlassian Account ID and UTC timestamp in KVS + Jira properties."
     },
     {
       "id": "16-architecture",
@@ -176,7 +176,7 @@
       "duration": 12,
       "step": "ARCHITECTURE  •  RUNS ON ATLASSIAN  •  MCP",
       "headline": "One Shared Action Layer Across UI Kit, Rovo Agent & MCP",
-      "caption": "Zero external egress, zero paid APIs, and officially eligible for Runs on Atlassian (deployed v2.3.0 on Forge nodejs24.x)."
+      "caption": "Zero external egress, zero paid APIs, and officially eligible for Runs on Atlassian (Production v2.0.0 on Forge nodejs24.x)."
     },
     {
       "id": "17-closing",
@@ -187,7 +187,7 @@
       "subtitle": "Interview Loop Kit — Codegeist 2026 (Apps for Business Teams)",
       "bullets": [
         "Forge UI Kit (@forge/react v12)  •  Rovo Agent  •  Atlassian MCP (rovo:mcp)",
-        "Runs on Atlassian Eligible  •  Forge KVS + Jira Issue Properties  •  Zero External Egress",
+        "Production v2.0.0  •  Runs on Atlassian Eligible  •  Forge KVS + Jira Properties  •  Zero External Egress",
         "Thank you for watching!"
       ]
     }
