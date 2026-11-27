@@ -8,32 +8,32 @@
 
 export const DO_NOT_ASK_GUARDRAILS = [
   {
-    category: 'Age & Graduation Year',
+    category: 'Age',
     avoid: 'How old are you, or what year did you graduate high school/college?',
     askInstead: 'Are you legally authorized to work in this role and able to meet the shift schedule?'
   },
   {
-    category: 'Family, Marital & Pregnancy Plans',
+    category: 'Family & Pregnancy',
     avoid: 'Are you married, do you have young children, or do you plan to start a family soon?',
     askInstead: 'This role requires coverage from 7:30 AM to 4:00 PM on weekdays. Can you reliably meet this schedule?'
   },
   {
-    category: 'Health, Medical History & Disability',
+    category: 'Health & Disability',
     avoid: 'Do you have any medical conditions, back issues, or frequent doctor visits?',
     askInstead: 'Are you able to perform the essential duties of this role, with or without reasonable accommodation?'
   },
   {
-    category: 'Religion & Cultural Holidays',
+    category: 'Religion & Holidays',
     avoid: 'Which religious holidays do you observe, or do you attend church on Sundays?',
     askInstead: 'Here is our published rotation for weekend/holiday coverage. Are you able to work this rotation with standard accommodation policies?'
   },
   {
-    category: 'National Origin & First Language',
+    category: 'Origin & Language',
     avoid: 'Where are you originally from, or is English your native language?',
     askInstead: 'Which languages can you use professionally to communicate with patients, families, and colleagues?'
   },
   {
-    category: 'Personal Finances & Living Situation',
+    category: 'Finances & Housing',
     avoid: 'Do you own your own car or rent nearby? How far is your commute?',
     askInstead: 'Do you have reliable transportation to arrive on time for scheduled opening shifts?'
   }

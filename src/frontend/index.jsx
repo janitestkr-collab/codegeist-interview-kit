@@ -297,10 +297,9 @@ const App = () => {
 
   const evidenceTableHead = {
     cells: [
-      { key: 'competency', content: 'Competency' },
+      { key: 'competency', content: 'Competency & Status' },
       { key: 'scores', content: 'Scores (1-4)' },
-      { key: 'evidence', content: 'Observable Evidence' },
-      { key: 'status', content: 'Evidence Status' }
+      { key: 'evidence', content: 'Observable Evidence' }
     ]
   };
 
@@ -310,8 +309,14 @@ const App = () => {
       {
         key: 'competency',
         content: (
-          <Stack space="space.050">
+          <Stack space="space.075">
             <Text weight="bold">{row.competencyName}</Text>
+            <Inline space="space.075" alignBlock="center" shouldWrap>
+              <Lozenge appearance={statusLozengeAppearance(row.status)}>{row.status}</Lozenge>
+              {row.vagueNotesCount > 0 ? (
+                <Text size="small">{row.vagueNotesCount} vague note(s)</Text>
+              ) : null}
+            </Inline>
             <Text size="small">Owner: {row.interviewerRole}</Text>
           </Stack>
         )
@@ -346,17 +351,6 @@ const App = () => {
           ) : (
             <Text size="small">No concrete behavioural evidence recorded yet.</Text>
           )
-      },
-      {
-        key: 'status',
-        content: (
-          <Stack space="space.050">
-            <Lozenge appearance={statusLozengeAppearance(row.status)}>{row.status}</Lozenge>
-            {row.vagueNotesCount > 0 ? (
-              <Text size="small">{row.vagueNotesCount} vague note(s)</Text>
-            ) : null}
-          </Stack>
-        )
       }
     ]
   }));
@@ -638,8 +632,7 @@ const App = () => {
                           <DynamicTable
                             head={{
                               cells: [
-                                { key: 'who', content: 'Interviewer' },
-                                { key: 'phrase', content: 'Flagged Pattern' },
+                                { key: 'who', content: 'Interviewer & Flag' },
                                 { key: 'excerpt', content: 'Comment Excerpt' },
                                 { key: 'coach', content: 'How to Fix' }
                               ]
@@ -647,10 +640,14 @@ const App = () => {
                             rows={memo.vagueJudgementFlags.map((f, idx) => ({
                               key: `vf-${idx}`,
                               cells: [
-                                { key: 'who', content: f.interviewer },
                                 {
-                                  key: 'phrase',
-                                  content: <Lozenge appearance="moved">{f.phrase}</Lozenge>
+                                  key: 'who',
+                                  content: (
+                                    <Stack space="space.050">
+                                      <Text weight="bold">{f.interviewer}</Text>
+                                      <Lozenge appearance="moved">{f.phrase}</Lozenge>
+                                    </Stack>
+                                  )
                                 },
                                 { key: 'excerpt', content: `"${f.excerpt}"` },
                                 { key: 'coach', content: f.coachingPrompt }

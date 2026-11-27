@@ -13,7 +13,7 @@
       "bullets": [
         "Built for small clinics, childcare centres, and lean business teams",
         "Forge UI Kit Panel  +  Rovo Agent (Interview Kit Builder)  +  Atlassian MCP (rovo:mcp)",
-        "Runs on Atlassian eligible (v2.2.0)  •  Zero external egress  •  Human-in-the-loop only"
+        "Runs on Atlassian eligible (v2.3.0)  •  Zero external egress  •  Human-in-the-loop only"
       ]
     },
     {
@@ -176,7 +176,7 @@
       "duration": 12,
       "step": "ARCHITECTURE  •  RUNS ON ATLASSIAN  •  MCP",
       "headline": "One Shared Action Layer Across UI Kit, Rovo Agent & MCP",
-      "caption": "Zero external egress, zero paid APIs, and officially eligible for Runs on Atlassian (deployed v2.2.0 on Forge nodejs24.x)."
+      "caption": "Zero external egress, zero paid APIs, and officially eligible for Runs on Atlassian (deployed v2.3.0 on Forge nodejs24.x)."
     },
     {
       "id": "17-closing",

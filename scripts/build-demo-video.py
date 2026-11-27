@@ -252,7 +252,7 @@ def render_architecture(slide, idx, total):
 
     box(1290, 540, 560, 150, "3. Atlassian MCP (rovo:mcp)", [
         "• \"Interview Loop Kit MCP\" tool server",
-        "• Exposes all 3 actions to MCP clients"
+        "• Exposes all 3 actions + open-source SKILL.md"
     ], outline=(159, 143, 239))
 
     # Arrows
@@ -263,8 +263,8 @@ def render_architecture(slide, idx, total):
 
     # Bottom verification badge strip
     d.rounded_rectangle([70, 740, 1850, 880], radius=14, fill=(20, 44, 36), outline=GREEN, width=2)
-    d.text((100, 764), "VERIFIED LIVE ON ONE-ATLAS-OIPT.ATLASSIAN.NET  (Version 2.2.0 • Eligible for Runs on Atlassian)", font=F_H2, fill=GREEN)
-    d.text((100, 814), "App ID: ari:cloud:ecosystem::app/538f857b-bca0-4b20-b250-deea853c2eb9   |   Zero external egress   |   $0 free-tier usage (<0.001%)", font=F_MONO, fill=WHITE)
+    d.text((100, 764), "VERIFIED LIVE ON ATLASSIAN CLOUD  (Version 2.3.0  •  Eligible for Runs on Atlassian)", font=F_H2, fill=GREEN)
+    d.text((100, 814), "Zero external egress   |   @forge/kvs + Jira issue properties   |   $0 free-tier usage   |   MIT Open Source", font=F_MONO, fill=WHITE)
     return img
 
 
