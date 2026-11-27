@@ -3,7 +3,7 @@ from real live Atlassian screenshots + clean title/problem/architecture slides a
 English narration captions. No music, no stock footage, no voice cloning.
 
 Usage:
-    F:/ContestTools/kwater-env/Scripts/python.exe scripts/build-demo-video.py docs/demo-frames.json docs/demo.mp4
+    python scripts/build-demo-video.py docs/demo-frames.json docs/demo.mp4
 """
 import json
 import shutil

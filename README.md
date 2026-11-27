@@ -102,7 +102,7 @@ node scripts/seed-demo.mjs --project <JIRA_PROJECT_KEY>
 
 ## AI & Tooling Disclosure
 
-This project was planned, coded, tested, deployed, verified in the browser, and documented largely by AI agents (an Anthropic Claude coordinator and Google Gemini worker agents) running on the entrant's own computer under the entrant's accounts and standing instructions. The entrant decided to enter Codegeist 2026, approved the Atlassian Forge developer terms within the free tier, and handles the final submission. At runtime inside Atlassian Cloud, `Interview Kit Builder` uses Atlassian Rovo's built-in LLM orchestration to invoke our deterministic Node.js 24 Forge actions; no external AI APIs are called. All demo clinics, candidates, and interviewers are 100% fictional.
+This project was planned, coded, tested, deployed, verified in the browser, and documented largely by AI agents (an Anthropic Claude coordinator and Google Gemini worker agents) running on the entrant's own computer under the entrant's accounts and standing instructions. The entrant decided to enter Codegeist 2026 and approved the Atlassian Forge developer terms within the free tier; the agents prepare the submission for the entrant's Devpost account. At runtime inside Atlassian Cloud, `Interview Kit Builder` uses Atlassian Rovo's built-in LLM orchestration to invoke our deterministic Node.js 24 Forge actions; no external AI APIs are called. All demo clinics, candidates, and interviewers are 100% fictional.
 
 ## License
 

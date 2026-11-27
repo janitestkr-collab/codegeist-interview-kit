@@ -32,7 +32,7 @@ All data persisted by Interview Loop Kit stays strictly inside Atlassian-managed
 - **Forge Runtime Logs:** Retained only within Atlassian's standard Forge log retention window.
 
 ## 5. Demo Data
-All demonstration scripts, screenshots, and sample videos use 100% fictional organizations (*Oakridge Pediatric Clinic & Early Care Hub*), fictional candidates (*Priya Nair*, *Jordan Alvarez*), and fictional interviewers (*Dr. Hannah Sato*, *Marcus Bennett*, *Elena Ortiz*). No real personal data is included in the repository or demo materials.
+All demonstration scripts, screenshots, and sample videos use 100% fictional organizations (*Oakridge Pediatric Clinic & Early Care Hub*), fictional candidates (*Priya Nair*, *Jordan Alvarez*), and fictional interviewers (*Dr. Hannah Sato*, *Marcus Bennett*, *Elena Ortiz*). Apart from the developer's own Atlassian display name, which appears as assignee/reporter in the screenshots and video, no real personal data is included in the repository or demo materials.
 
 ## 6. Contact & Deletion Requests
 For questions, support, or privacy inquiries, contact **NeedPair** at **needpairteam@gmail.com**.
