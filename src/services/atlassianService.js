@@ -255,6 +255,76 @@ export async function loadHumanApproval(issueKey) {
   return await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
 }
 
+/**
+ * Load immutable append-only human approval audit trail for a Jira issue.
+ * Backwards-compatible: if a legacy single approval record already exists without
+ * a history array, preserves it as entry #1 without erasing or overwriting existing data.
+ */
+export async function loadApprovalHistory(issueKey) {
+  const stored = await activeKvs.get(`approvalHistory:${issueKey}`);
+  if (Array.isArray(stored) && stored.length > 0) {
+    return stored;
+  }
+  const legacy = await loadHumanApproval(issueKey);
+  if (legacy && legacy.decision) {
+    return [
+      {
+        entryId: 'legacy-1',
+        sequence: 1,
+        migratedFromLegacy: true,
+        ...legacy
+      }
+    ];
+  }
+  return [];
+}
+
+/**
+ * Append an immutable human decision entry to the issue's approval audit trail,
+ * preserving all prior entries and updating the latest-approval pointer.
+ */
+export async function appendHumanApproval(issueKey, approvalEntry) {
+  const existingHistory = await loadApprovalHistory(issueKey);
+  const sequence = existingHistory.length + 1;
+  const immutableEntry = {
+    entryId: `apr-${sequence}-${Date.now()}`,
+    sequence,
+    ...approvalEntry
+  };
+  const nextHistory = [...existingHistory, immutableEntry];
+  await activeKvs.set(`approvalHistory:${issueKey}`, nextHistory);
+  await saveHumanApproval(issueKey, {
+    ...immutableEntry,
+    historyCount: nextHistory.length
+  });
+  return {
+    approval: immutableEntry,
+    history: nextHistory
+  };
+}
+
+/**
+ * Resolve Jira user displayName from accountId using existing read:jira-user scope (asApp).
+ */
+export async function getJiraUserByAccountId(accountId) {
+  if (!accountId || accountId === 'unknown') return null;
+  try {
+    const res = await activeApi.asApp().requestJira(
+      route`/rest/api/3/user?accountId=${String(accountId)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const user = await res.json();
+    return {
+      accountId: user.accountId || String(accountId),
+      displayName: user.displayName || ''
+    };
+  } catch (err) {
+    console.warn(`getJiraUserByAccountId(${accountId}) warning:`, err.message);
+    return null;
+  }
+}
+
 export async function saveSubtaskAssignments(issueKey, records) {
   await activeKvs.set(`subtasks:${issueKey}`, records);
   return records;

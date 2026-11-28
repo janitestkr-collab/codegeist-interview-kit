@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Badge,
   Box,
   Button,
+  Checkbox,
   DynamicTable,
   EmptyState,
   Heading,
@@ -90,6 +91,7 @@ const App = () => {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [selectedTab, setSelectedTab] = useState(0);
   const [notice, setNotice] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [rovoAvailable, setRovoAvailable] = useState(false);
@@ -106,10 +108,12 @@ const App = () => {
   const [fbScoreOption, setFbScoreOption] = useState(SCORE_OPTIONS[2]);
   const [fbEvidence, setFbEvidence] = useState('');
 
-  // Human approval inputs
+  // Human approval & governance inputs
   const [decisionOption, setDecisionOption] = useState(DECISION_OPTIONS[0]);
   const [reviewerName, setReviewerName] = useState('');
   const [rationale, setRationale] = useState('');
+  const [acknowledgeFlags, setAcknowledgeFlags] = useState(false);
+  const [postAuditComment, setPostAuditComment] = useState(true);
 
   const loadState = async () => {
     setLoading(true);
@@ -120,6 +124,10 @@ const App = () => {
         setErrorMsg(res?.error || 'Failed to load Interview Loop Kit state.');
       } else {
         setState(res);
+        if (res.currentUser?.displayName) {
+          setReviewerName((prev) => prev || res.currentUser.displayName);
+          setFbInterviewer((prev) => prev || res.currentUser.displayName);
+        }
       }
     } catch (err) {
       setErrorMsg(err?.message || 'Error communicating with Forge resolver.');
@@ -232,19 +240,39 @@ const App = () => {
       setErrorMsg('Choose a human decision and write at least 10 characters of evidence-based rationale.');
       return;
     }
+    const curMemo = state?.memo;
+    const unresolvedCount =
+      (curMemo?.biasRiskFlags?.length || 0) +
+      (curMemo?.missingScores?.length || 0) +
+      (curMemo?.calibrationGaps?.length || 0);
+    if (decisionOption.value === 'PROCEED_TO_OFFER' && unresolvedCount > 0 && !acknowledgeFlags) {
+      setErrorMsg(
+        'Governance gate: Please check the explicit human-accountability confirmation box after reviewing all unresolved bias, missing-score, and calibration flags before approving Proceed to Offer.'
+      );
+      return;
+    }
     setBusy(true);
     setNotice(null);
     setErrorMsg(null);
     try {
       const res = await invoke('recordHumanApproval', {
         decision: decisionOption.value,
-        reviewerName: reviewerName.trim() || 'Hiring Manager',
-        rationale: rationale.trim()
+        reviewerName: reviewerName.trim() || state?.currentUser?.displayName || 'Hiring Manager',
+        rationale: rationale.trim(),
+        acknowledgeUnresolvedFlags: acknowledgeFlags,
+        postAuditComment
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Failed to record human approval.');
       } else {
-        setNotice(`Human decision "${res.approval.decision.replace(/_/g, ' ')}" recorded on ${state?.issue?.key}.`);
+        setRationale('');
+        setAcknowledgeFlags(false);
+        const auditCommentMsg = res.postedAuditCommentId
+          ? ` Audit summary posted as Jira comment #${res.postedAuditCommentId}.`
+          : '';
+        setNotice(
+          `Human decision "${res.approval.decision.replace(/_/g, ' ')}" appended to immutable audit trail (#${res.approval.sequence}) on ${state?.issue?.key}.${auditCommentMsg}`
+        );
         await loadState();
       }
     } catch (err) {
@@ -350,7 +378,7 @@ const App = () => {
     }
   };
 
-  if (loading) {
+  if (loading && !state) {
     return (
       <Box padding="space.200">
         <Inline space="space.100" alignBlock="center">
@@ -365,9 +393,18 @@ const App = () => {
   const kit = state?.kit;
   const memo = state?.memo;
   const approval = state?.approval;
+  const approvalHistory = state?.approvalHistory || [];
   const subtasks = state?.subtasks || [];
   const publishedPages = state?.publishedPages || {};
   const badge = memoStatusBadge(memo, approval);
+
+  const unresolvedBiasCount = memo?.biasRiskFlags?.length || 0;
+  const unresolvedMissingCount = memo?.missingScores?.length || 0;
+  const unresolvedCalibrationCount = memo?.calibrationGaps?.length || 0;
+  const hasUnresolvedFlags =
+    unresolvedBiasCount > 0 || unresolvedMissingCount > 0 || unresolvedCalibrationCount > 0;
+  const requiresGovernanceAck =
+    decisionOption?.value === 'PROCEED_TO_OFFER' && hasUnresolvedFlags;
 
   const pageOptions = [
     { label: 'Use current Jira issue description (or linked JD ID)', value: '' },
@@ -500,7 +537,7 @@ const App = () => {
           </SectionMessage>
         ) : null}
 
-        <Tabs id="interview-loop-tabs">
+        <Tabs id="interview-loop-tabs" selected={selectedTab} onChange={setSelectedTab}>
           <TabList>
             <Tab>1. Interview Kit</Tab>
             <Tab>
@@ -576,6 +613,16 @@ const App = () => {
                         <Text size="small">
                           Source: {kit.source?.type === 'confluence-page' ? `Confluence Page "${kit.source.title}" (ID ${kit.source.ref})` : `Jira Issue ${kit.source?.ref}`}
                         </Text>
+                        {kit.detectedTools?.length > 0 ? (
+                          <Text size="small">
+                            JD Tools &amp; Standards Detected: {kit.detectedTools.join(', ')}
+                          </Text>
+                        ) : null}
+                        {kit.customCompetencyCount > 0 ? (
+                          <Text size="small">
+                            Custom JD Competencies Parsed: {kit.customCompetencyCount} (from Confluence Custom Competencies section)
+                          </Text>
+                        ) : null}
                         <Text size="small">{kit.dataResidency}</Text>
                       </Stack>
                     </Box>
@@ -667,9 +714,17 @@ const App = () => {
                             <Heading size="xsmall">
                               {comp.order}. {comp.name}
                             </Heading>
-                            <Lozenge appearance="inprogress">Suggested Owner: {comp.interviewerRole}</Lozenge>
+                            <Inline space="space.075" alignBlock="center" shouldWrap>
+                              {comp.isCustom ? <Lozenge appearance="new">Custom JD</Lozenge> : null}
+                              <Lozenge appearance="inprogress">Suggested Owner: {comp.interviewerRole}</Lozenge>
+                            </Inline>
                           </Inline>
                           <Text>{comp.summary}</Text>
+                          {comp.roleSpecificProbe ? (
+                            <Box xcss={subtleBoxStyle}>
+                              <Text size="small" weight="medium">{comp.roleSpecificProbe}</Text>
+                            </Box>
+                          ) : null}
 
                           <Heading size="xxsmall">Behavioural Questions &amp; Follow-Ups</Heading>
                           {(comp.questions || []).map((q, qIdx) => (
@@ -998,15 +1053,79 @@ const App = () => {
                       </Stack>
                     </Box>
 
-                    {/* Recorded Human Decision or Approval Form */}
+                    {/* Latest Human Decision + Immutable Approval Audit Trail */}
                     {approval ? (
-                      <SectionMessage appearance="success" title={`Human Decision Recorded: ${approval.decision.replace(/_/g, ' ')}`}>
+                      <SectionMessage appearance="success" title={`Latest Human Decision: ${approval.decision.replace(/_/g, ' ')}`}>
                         <Stack space="space.050">
                           <Text>Reviewer: {approval.reviewerName} (Account: {approval.reviewerAccountId})</Text>
                           <Text>Timestamp: {approval.approvedAt}</Text>
                           <Text>Rationale: {approval.rationale}</Text>
+                          {approval.flagsExplicitlyAcknowledged ? (
+                            <Text size="small">
+                              Governance Gate: Manager explicitly acknowledged unresolved flags before proceeding.
+                            </Text>
+                          ) : null}
                         </Stack>
                       </SectionMessage>
+                    ) : null}
+
+                    {approvalHistory.length > 0 ? (
+                      <Box xcss={cardStyle}>
+                        <Stack space="space.100">
+                          <Inline spread="space-between" alignBlock="center" shouldWrap>
+                            <Heading size="xsmall">
+                              Immutable Human Decision Audit Trail ({approvalHistory.length})
+                            </Heading>
+                            <Lozenge appearance="inprogress">Append-Only History</Lozenge>
+                          </Inline>
+                          <DynamicTable
+                            head={{
+                              cells: [
+                                { key: 'seq', content: 'Entry & Decision' },
+                                { key: 'who', content: 'Manager & Time (UTC)' },
+                                { key: 'rationale', content: 'Evidence-Based Rationale' }
+                              ]
+                            }}
+                            rows={approvalHistory.map((entry, idx) => ({
+                              key: entry.entryId || `hist-${idx}`,
+                              cells: [
+                                {
+                                  key: 'seq',
+                                  content: (
+                                    <Stack space="space.050">
+                                      <Text weight="bold">#{entry.sequence || idx + 1}</Text>
+                                      <Lozenge
+                                        appearance={
+                                          entry.decision === 'DO_NOT_PROCEED'
+                                            ? 'removed'
+                                            : entry.decision === 'PROCEED_TO_OFFER'
+                                              ? 'success'
+                                              : 'moved'
+                                        }
+                                      >
+                                        {String(entry.decision || '').replace(/_/g, ' ')}
+                                      </Lozenge>
+                                      {entry.flagsExplicitlyAcknowledged ? (
+                                        <Lozenge appearance="moved">Flags Ack&apos;d</Lozenge>
+                                      ) : null}
+                                    </Stack>
+                                  )
+                                },
+                                {
+                                  key: 'who',
+                                  content: (
+                                    <Stack space="space.050">
+                                      <Text weight="bold">{entry.reviewerName}</Text>
+                                      <Text size="small">{entry.approvedAt}</Text>
+                                    </Stack>
+                                  )
+                                },
+                                { key: 'rationale', content: entry.rationale }
+                              ]
+                            }))}
+                          />
+                        </Stack>
+                      </Box>
                     ) : null}
 
                     <Box xcss={cardStyle}>
@@ -1019,7 +1138,10 @@ const App = () => {
                               inputId="human-decision"
                               options={DECISION_OPTIONS}
                               value={decisionOption}
-                              onChange={(opt) => setDecisionOption(opt)}
+                              onChange={(opt) => {
+                                setDecisionOption(opt);
+                                setAcknowledgeFlags(false);
+                              }}
                             />
                           </Box>
                           <Box>
@@ -1028,10 +1150,35 @@ const App = () => {
                               id="reviewer-name"
                               value={reviewerName}
                               onChange={(e) => setReviewerName(e.target.value)}
-                              placeholder="e.g. Marcus Bennett, Practice Manager"
+                              placeholder={state?.currentUser?.displayName || 'e.g. Marcus Bennett, Practice Manager'}
                             />
                           </Box>
                         </Inline>
+                        {state?.currentUser?.displayName ? (
+                          <HelperMessage>
+                            Signed-in Jira user detected: {state.currentUser.displayName}. Every decision is appended immutably to the audit trail without overwriting prior entries.
+                          </HelperMessage>
+                        ) : null}
+
+                        {requiresGovernanceAck ? (
+                          <SectionMessage
+                            appearance="warning"
+                            title="Governance Gate Required Before Proceeding to Offer"
+                          >
+                            <Stack space="space.100">
+                              <Text>
+                                Unresolved flags exist on this candidate: {unresolvedBiasCount} bias risk flag(s), {unresolvedMissingCount} missing score(s), {unresolvedCalibrationCount} calibration split(s). Consider Follow-Up Interview or Hold, or explicitly confirm review below:
+                              </Text>
+                              <Checkbox
+                                id="governance-ack-checkbox"
+                                label="I have reviewed the unresolved evidence, calibration, and bias flags and take human accountability for this decision."
+                                isChecked={acknowledgeFlags}
+                                onChange={(e) => setAcknowledgeFlags(Boolean(e?.target?.checked))}
+                              />
+                            </Stack>
+                          </SectionMessage>
+                        ) : null}
+
                         <Label labelFor="decision-rationale">Evidence-Based Human Rationale</Label>
                         <TextArea
                           id="decision-rationale"
@@ -1039,7 +1186,19 @@ const App = () => {
                           onChange={(e) => setRationale(e.target.value)}
                           placeholder="Summarize why you are proceeding, requesting follow-up on unscored competencies, or declining based on observed evidence..."
                         />
-                        <Button appearance="primary" isDisabled={busy} onClick={handleRecordApproval}>
+
+                        <Checkbox
+                          id="post-audit-comment-checkbox"
+                          label="Also post a human-decision audit summary comment on this Jira issue"
+                          isChecked={postAuditComment}
+                          onChange={(e) => setPostAuditComment(Boolean(e?.target?.checked))}
+                        />
+
+                        <Button
+                          appearance="primary"
+                          isDisabled={busy || (requiresGovernanceAck && !acknowledgeFlags)}
+                          onClick={handleRecordApproval}
+                        >
                           Approve &amp; Record Human Decision
                         </Button>
                       </Stack>

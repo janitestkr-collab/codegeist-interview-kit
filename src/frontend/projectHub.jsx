@@ -295,7 +295,12 @@ const ProjectHubApp = () => {
           content: (
             <Stack space="space.050">
               <Lozenge appearance={decisionBadge.appearance}>{decisionBadge.label}</Lozenge>
-              {c.reviewerName ? <Text size="small">By: {c.reviewerName}</Text> : null}
+              {c.reviewerName ? (
+                <Text size="small">
+                  By: {c.reviewerName}
+                  {c.approvalHistoryCount > 1 ? ` (${c.approvalHistoryCount} audit entries)` : ''}
+                </Text>
+              ) : null}
               <Button appearance="subtle" spacing="compact" onClick={() => openIssue(c.key)}>
                 Open Issue Panel
               </Button>

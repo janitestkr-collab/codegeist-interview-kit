@@ -2,6 +2,16 @@
 
 All notable changes to **Interview Loop Kit** are documented here.
 
+## [2.7.0] - 2026-11-29 (development)
+### Added
+- **12-Competency Universal Business Teams Catalog:** Added 6 non-clinic competencies (`Sales & Customer Discovery`, `Marketing & Campaign Execution`, `HR & People Operations`, `Finance & Compliance Controls`, `Support & SLA Triage`, `Stakeholder & Project Alignment`) with word-boundary matching and domain affinity tie-breaking.
+- **Dynamic JD Anchoring & Confluence Custom Competencies:** Detects tools/standards (EHR, HIPAA, Salesforce, HubSpot, BambooHR, QuickBooks, Zendesk, GA4, SOC 2, Payroll, etc.) and schedule signals, attaches a distinct `JD-Anchored Probe` to each competency, and parses Confluence HTML `<table>`/`<ul>` or Markdown `## Custom Competencies` sections with priority placement.
+- **Approval Governance Gate:** Client- and server-enforced human-accountability confirmation checkbox required before recording `PROCEED_TO_OFFER` when bias-risk, missing-score, or calibration-split flags remain unresolved.
+- **Immutable Human Decision Audit Trail:** Append-only approval history (`approvalHistory:<issueKey>`) preserving legacy single-approval records without data loss, optional Jira audit summary comment posting, and audit trail archiving in Confluence Decision Briefs.
+- **Signed-In Jira User Auto-Detection:** Resolves current user `displayName` via existing `read:jira-user` scope (zero new scopes) to pre-fill approving manager and interviewer fields.
+### Improved
+- Controlled tab state in `jira:issuePanel` preserves the active tab across state refreshes.
+
 ## [2.5.0] - 2026-11-29 (development)
 ### Added
 - **Project Hiring Pipeline Hub (`jira:projectPage` — `Hiring Loop Hub`):** Project-level dashboard comparing candidate score coverage, calibration splits, vague-note and protected-characteristic bias flags, interviewer sub-task status, Confluence links, and human approvals.

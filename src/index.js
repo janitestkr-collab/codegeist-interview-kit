@@ -1,6 +1,9 @@
 import Resolver from '@forge/resolver';
 import { generateInterviewKit } from './domain/kitEngine.js';
-import { analyzeInterviewerFeedback } from './domain/feedbackEngine.js';
+import {
+  analyzeInterviewerFeedback,
+  evaluateApprovalGovernanceGate
+} from './domain/feedbackEngine.js';
 import { DEMO_DATASET } from './domain/demoSeedData.js';
 import {
   buildInterviewKitConfluenceHtml,
@@ -15,8 +18,10 @@ import {
   loadInterviewKit,
   saveDecisionMemo,
   loadDecisionMemo,
-  saveHumanApproval,
   loadHumanApproval,
+  loadApprovalHistory,
+  appendHumanApproval,
+  getJiraUserByAccountId,
   saveSubtaskAssignments,
   loadSubtaskAssignments,
   savePublishedPages,
@@ -35,6 +40,7 @@ import {
 } from './services/atlassianService.js';
 
 const CONFLUENCE_PUBLISH_COMMENT_MARKER = '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]';
+const HUMAN_AUDIT_COMMENT_MARKER = '[INTERVIEW LOOP KIT — HUMAN DECISION AUDIT]';
 
 /**
  * Shared orchestration for building and storing an Interview Kit.
@@ -408,14 +414,16 @@ export const panelResolvers = {
     if (!issueKey) {
       return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
     }
-    const [issue, comments, kit, memo, approval, subtasks, publishedPages] = await Promise.all([
+    const [issue, comments, kit, memo, approval, approvalHistory, subtasks, publishedPages, currentUser] = await Promise.all([
       getJiraIssue(issueKey),
       getJiraIssueComments(issueKey),
       loadInterviewKit(issueKey),
       loadDecisionMemo(issueKey),
       loadHumanApproval(issueKey),
+      loadApprovalHistory(issueKey),
       loadSubtaskAssignments(issueKey),
-      loadPublishedPages(issueKey)
+      loadPublishedPages(issueKey),
+      context?.accountId ? getJiraUserByAccountId(context.accountId) : Promise.resolve(null)
     ]);
 
     let confluencePages = [];
@@ -436,6 +444,8 @@ export const panelResolvers = {
       kit: kit || null,
       memo: memo || null,
       approval: approval || null,
+      approvalHistory,
+      currentUser: currentUser || null,
       subtasks,
       publishedPages,
       confluencePages,
@@ -490,20 +500,78 @@ export const panelResolvers = {
 
   async recordHumanApproval({ payload, context }) {
     const issueKey = context?.extension?.issue?.key;
-    const { decision, rationale, reviewerName } = payload || {};
+    const {
+      decision,
+      rationale,
+      reviewerName,
+      acknowledgeUnresolvedFlags = false,
+      postAuditComment = false
+    } = payload || {};
     if (!decision || !rationale || String(rationale).trim().length < 10) {
       return { ok: false, error: 'Please choose a human decision and enter at least 10 characters of rationale.' };
     }
-    const approval = {
+
+    const memo = await loadDecisionMemo(issueKey);
+    const gate = evaluateApprovalGovernanceGate({
+      memo,
+      decision,
+      acknowledgeUnresolvedFlags: Boolean(acknowledgeUnresolvedFlags)
+    });
+    if (!gate.allowed) {
+      return {
+        ok: false,
+        requiresFlagAcknowledgement: true,
+        unresolvedFlags: gate.unresolvedFlags,
+        error: gate.reason
+      };
+    }
+
+    let resolvedReviewerName = String(reviewerName || '').trim();
+    if (!resolvedReviewerName && context?.accountId) {
+      const user = await getJiraUserByAccountId(context.accountId);
+      resolvedReviewerName = user?.displayName || '';
+    }
+    if (!resolvedReviewerName) {
+      resolvedReviewerName = 'Hiring Manager';
+    }
+
+    const { approval, history } = await appendHumanApproval(issueKey, {
       issueKey,
       decision,
       rationale: String(rationale).trim(),
-      reviewerName: reviewerName || 'Hiring Manager',
+      reviewerName: resolvedReviewerName,
       reviewerAccountId: context?.accountId || 'unknown',
-      approvedAt: new Date().toISOString()
+      approvedAt: new Date().toISOString(),
+      unresolvedFlagsAtApproval: gate.unresolvedFlags,
+      flagsExplicitlyAcknowledged: gate.acknowledged
+    });
+
+    let postedAuditCommentId = null;
+    if (postAuditComment) {
+      const ackNote = gate.acknowledged
+        ? `Unresolved Flags Explicitly Acknowledged: YES (bias=${gate.unresolvedFlags.biasFlagCount}, missing=${gate.unresolvedFlags.missingScoreCount}, calibration=${gate.unresolvedFlags.calibrationGapCount})`
+        : 'Unresolved Flags Explicitly Acknowledged: N/A';
+      const posted = await addJiraIssueComment(
+        issueKey,
+        [
+          HUMAN_AUDIT_COMMENT_MARKER,
+          `Audit Entry #${approval.sequence} (${approval.entryId})`,
+          `Human Decision: ${approval.decision.replace(/_/g, ' ')}`,
+          `Approving Manager: ${approval.reviewerName} (Account: ${approval.reviewerAccountId})`,
+          `Timestamp (UTC): ${approval.approvedAt}`,
+          ackNote,
+          `Evidence-Based Rationale: ${approval.rationale}`
+        ].join('\n')
+      );
+      postedAuditCommentId = posted?.id || null;
+    }
+
+    return {
+      ok: true,
+      approval,
+      approvalHistory: history,
+      postedAuditCommentId
     };
-    await saveHumanApproval(issueKey, approval);
-    return { ok: true, approval };
   },
 
   async createInterviewerSubtasks({ context }) {
@@ -589,11 +657,12 @@ export const panelResolvers = {
       return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
     }
     try {
-      const [issue, kit, memo, approval, publishedPages] = await Promise.all([
+      const [issue, kit, memo, approval, approvalHistory, publishedPages] = await Promise.all([
         getJiraIssue(issueKey),
         loadInterviewKit(issueKey),
         loadDecisionMemo(issueKey),
         loadHumanApproval(issueKey),
+        loadApprovalHistory(issueKey),
         loadPublishedPages(issueKey)
       ]);
       if (!memo) {
@@ -610,6 +679,7 @@ export const panelResolvers = {
         kit,
         memo,
         approval,
+        approvalHistory,
         issueKey: issue.key
       });
 
@@ -678,10 +748,11 @@ export const hubResolvers = {
 
       const candidates = await Promise.all(
         candidateIssues.map(async (issue) => {
-          const [kit, memo, approval, subtasks, publishedPages] = await Promise.all([
+          const [kit, memo, approval, approvalHistory, subtasks, publishedPages] = await Promise.all([
             loadInterviewKit(issue.key),
             loadDecisionMemo(issue.key),
             loadHumanApproval(issue.key),
+            loadApprovalHistory(issue.key),
             loadSubtaskAssignments(issue.key),
             loadPublishedPages(issue.key)
           ]);
@@ -698,8 +769,10 @@ export const hubResolvers = {
             summary: issue.summary,
             jiraStatus: issue.status,
             roleTitle: kit?.roleTitle || 'Kit not built yet',
+            workplaceSetting: kit?.workplaceSetting || null,
             hasKit: Boolean(kit),
             competencyCount,
+            customCompetencyCount: kit?.customCompetencyCount || 0,
             scoredCount: scoredRows.length,
             averageScore,
             hasMemo: Boolean(memo),
@@ -709,6 +782,7 @@ export const hubResolvers = {
             missingScoreCount: memo?.missingScores?.length || 0,
             calibrationGapCount: memo?.calibrationGaps?.length || 0,
             approvalDecision: approval?.decision || null,
+            approvalHistoryCount: approvalHistory.length,
             reviewerName: approval?.reviewerName || null,
             approvedAt: approval?.approvedAt || null,
             subtaskCount: subtasks.length,

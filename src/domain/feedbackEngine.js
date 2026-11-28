@@ -517,3 +517,50 @@ export function formatMemoAsMarkdown(memo) {
 
   return lines.join('\n');
 }
+
+/**
+ * Evaluate human-approval governance gate before recording a hiring decision.
+ * If bias-risk, missing-score, or calibration-split flags remain unresolved and the manager
+ * chooses PROCEED_TO_OFFER, an explicit accountability acknowledgement is required.
+ */
+export function evaluateApprovalGovernanceGate({
+  memo = null,
+  decision = '',
+  acknowledgeUnresolvedFlags = false
+} = {}) {
+  const biasFlagCount = memo?.biasRiskFlags?.length || 0;
+  const missingScoreCount = memo?.missingScores?.length || 0;
+  const calibrationGapCount = memo?.calibrationGaps?.length || 0;
+
+  const unresolvedFlags = {
+    biasFlagCount,
+    missingScoreCount,
+    calibrationGapCount,
+    totalUnresolved: biasFlagCount + missingScoreCount + calibrationGapCount
+  };
+
+  const requiresAcknowledgement =
+    decision === 'PROCEED_TO_OFFER' && unresolvedFlags.totalUnresolved > 0;
+
+  if (requiresAcknowledgement && !acknowledgeUnresolvedFlags) {
+    const parts = [];
+    if (biasFlagCount > 0) parts.push(`${biasFlagCount} high-severity bias risk flag(s)`);
+    if (missingScoreCount > 0) parts.push(`${missingScoreCount} missing competency score(s)`);
+    if (calibrationGapCount > 0) parts.push(`${calibrationGapCount} calibration split(s)`);
+
+    return {
+      allowed: false,
+      requiresAcknowledgement: true,
+      unresolvedFlags,
+      reason: `Cannot record PROCEED_TO_OFFER while ${parts.join(', ')} remain unresolved. Check the explicit human-accountability acknowledgement box after reviewing all flags, or choose Follow-Up / Hold instead.`
+    };
+  }
+
+  return {
+    allowed: true,
+    requiresAcknowledgement,
+    unresolvedFlags,
+    acknowledged: requiresAcknowledgement ? Boolean(acknowledgeUnresolvedFlags) : false,
+    reason: null
+  };
+}

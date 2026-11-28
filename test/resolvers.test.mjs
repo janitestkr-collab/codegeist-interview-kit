@@ -119,6 +119,13 @@ function createMockAtlassianEnvironment({ includeSubtaskType = true, emptyProjec
         const method = (opts.method || 'GET').toUpperCase();
         const body = opts.body ? JSON.parse(opts.body) : null;
 
+        if (method === 'GET' && url.startsWith('/rest/api/3/user?accountId=')) {
+          const acctId = decodeURIComponent(url.split('accountId=')[1] || '');
+          return makeResponse(200, {
+            accountId: acctId,
+            displayName: acctId === 'acct-hiring-mgr' ? 'Dae Rim Lee' : `User ${acctId}`
+          });
+        }
         if (method === 'GET' && url.startsWith('/rest/api/3/project/search')) {
           return makeResponse(200, { values: jiraProjects });
         }
@@ -491,15 +498,17 @@ test('Improvement 2C: publishing Interview Kit & Decision Brief to Confluence cr
     assert.equal(kitPub2.page.pageId, kitPub1.page.pageId);
     assert.equal(kitPub2.page.versionNumber, 2);
 
-    // Record Human Approval then publish Decision Brief
-    await panelResolvers.recordHumanApproval({
+    // Record Human Approval (with explicit flag acknowledgement since HIRE-1 still has 1 missing score) then publish Decision Brief
+    const approvedForBrief = await panelResolvers.recordHumanApproval({
       payload: {
         decision: 'PROCEED_TO_OFFER',
         reviewerName: 'Marcus Bennett',
-        rationale: 'Verified safety and empathetic parent communication across multiple concrete examples.'
+        rationale: 'Verified safety and empathetic parent communication across multiple concrete examples.',
+        acknowledgeUnresolvedFlags: true
       },
       context: panelCtx
     });
+    assert.equal(approvedForBrief.ok, true);
     const briefPub = await panelResolvers.publishDecisionBriefToConfluence({
       payload: { spaceId: '100' },
       context: panelCtx
@@ -540,6 +549,119 @@ test('Improvement 2A: Confluence contentAction creates Jira candidate issue, bui
     assert.equal(created.competencyCount, 4);
     assert.equal(created.subtasksCreated, 4);
     assert.ok(env.kvsStore.has('kit:HIRE-3'));
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 4: Governance gate blocks unacknowledged PROCEED_TO_OFFER on flagged candidate and preserves immutable audit history', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-2' } } };
+  try {
+    // HIRE-2 has 2-point calibration split + missing score
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.ok(memo1.memo.calibrationGaps.length >= 1);
+
+    // 1. Governance gate blocks PROCEED_TO_OFFER without acknowledgement checkbox
+    const blocked = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        rationale: 'Attempting to proceed without acknowledging calibration split and missing score.'
+      },
+      context: ctx
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.requiresFlagAcknowledgement, true);
+
+    // 2. HOLD_MORE_EVIDENCE succeeds without checkbox and auto-detects logged-in Jira user displayName
+    const step1 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Holding pending calibration debrief on Safety protocol score (2/4 vs 4/4) and Communication interview.',
+        postAuditComment: true
+      },
+      context: ctx
+    });
+    assert.equal(step1.ok, true);
+    assert.equal(step1.approval.sequence, 1);
+    assert.equal(step1.approval.reviewerName, 'Dae Rim Lee');
+    assert.ok(step1.postedAuditCommentId);
+
+    // 3. Explicit acknowledgement allows PROCEED_TO_OFFER and appends entry #2 without overwriting #1
+    const step2 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        rationale: 'Calibration debrief completed live with Clinical Lead; taking human accountability to proceed.',
+        acknowledgeUnresolvedFlags: true,
+        postAuditComment: true
+      },
+      context: ctx
+    });
+    assert.equal(step2.ok, true);
+    assert.equal(step2.approval.sequence, 2);
+    assert.equal(step2.approval.flagsExplicitlyAcknowledged, true);
+    assert.equal(step2.approvalHistory.length, 2);
+    assert.equal(step2.approvalHistory[0].decision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(step2.approvalHistory[1].decision, 'PROCEED_TO_OFFER');
+
+    // 4. Audit comments must not pollute feedback analysis
+    const memo2 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.equal(memo2.memo.feedbackCommentCount, memo1.memo.feedbackCommentCount);
+
+    // 5. getPanelState returns currentUser and full 2-entry approvalHistory
+    const panelState = await panelResolvers.getPanelState({ context: ctx });
+    assert.equal(panelState.currentUser.displayName, 'Dae Rim Lee');
+    assert.equal(panelState.approvalHistory.length, 2);
+
+    // 6. Published Confluence Decision Brief includes Immutable Human Decision Audit Trail
+    const pub = await panelResolvers.publishDecisionBriefToConfluence({
+      payload: { spaceId: '100' },
+      context: ctx
+    });
+    assert.equal(pub.ok, true);
+    const savedPage = env.confluencePages.get(pub.page.pageId);
+    assert.match(savedPage.body.storage.value, /Immutable Human Decision Audit Trail/);
+    assert.match(savedPage.body.storage.value, /HOLD MORE EVIDENCE/);
+    assert.match(savedPage.body.storage.value, /PROCEED TO OFFER/);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 4: Legacy single approval record is preserved as entry #1 when appending new audit entry (zero data loss)', async () => {
+  const env = createMockAtlassianEnvironment();
+  // Seed legacy single-object approval without approvalHistory array
+  env.kvsStore.set('approval:HIRE-1', {
+    issueKey: 'HIRE-1',
+    decision: 'HOLD_MORE_EVIDENCE',
+    rationale: 'Legacy decision recorded before v2.6.0 audit trail upgrade.',
+    reviewerName: 'Marcus Bennett',
+    reviewerAccountId: 'acct-legacy',
+    approvedAt: '2026-11-27T02:00:00.000Z'
+  });
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    const before = await panelResolvers.getPanelState({ context: ctx });
+    assert.equal(before.approvalHistory.length, 1);
+    assert.equal(before.approvalHistory[0].migratedFromLegacy, true);
+    assert.equal(before.approvalHistory[0].reviewerName, 'Marcus Bennett');
+
+    // Appending a second decision preserves the legacy record intact
+    const next = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'FOLLOW_UP_INTERVIEW',
+        rationale: 'Scheduling targeted 20-minute scheduling accuracy follow-up interview.'
+      },
+      context: ctx
+    });
+    assert.equal(next.ok, true);
+    assert.equal(next.approvalHistory.length, 2);
+    assert.equal(next.approvalHistory[0].reviewerName, 'Marcus Bennett');
+    assert.equal(next.approvalHistory[1].sequence, 2);
+    assert.equal(next.approvalHistory[1].decision, 'FOLLOW_UP_INTERVIEW');
   } finally {
     resetAtlassianClients();
   }

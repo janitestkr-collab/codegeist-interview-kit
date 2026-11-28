@@ -53,9 +53,10 @@ export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateN
         .join('');
 
       return [
-        `<h3>${escapeXml(comp.order)}. ${escapeXml(comp.name)}</h3>`,
+        `<h3>${escapeXml(comp.order)}. ${escapeXml(comp.name)}${comp.isCustom ? ' [Custom JD Competency]' : ''}</h3>`,
         `<p><strong>Suggested Interviewer Owner:</strong> ${escapeXml(comp.interviewerRole)}</p>`,
         `<p>${escapeXml(comp.summary)}</p>`,
+        comp.roleSpecificProbe ? `<p><em>${escapeXml(comp.roleSpecificProbe)}</em></p>` : '',
         '<h4>Behavioural Questions (STAR)</h4>',
         questionsHtml,
         '<h4>1–4 Anchored Scoring Rubric</h4>',
@@ -93,7 +94,7 @@ export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateN
  * Render an evidence-based Hiring Decision Brief (Draft or Human Approved)
  * as valid Confluence Storage Format XHTML for HR audit archiving.
  */
-export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, issueKey = '' }) {
+export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, approvalHistory = [], issueKey = '' }) {
   const safeIssue = escapeXml(issueKey || memo?.issueKey || 'Jira Issue');
   const safeCandidate = escapeXml(memo?.candidateName || safeIssue);
   const safeRole = escapeXml(memo?.roleTitle || kit?.roleTitle || 'Hiring Role');
@@ -170,6 +171,18 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, i
         .join('')}</ul>`
     : '';
 
+  const auditHistoryHtml = Array.isArray(approvalHistory) && approvalHistory.length > 0
+    ? [
+        '<h2>Immutable Human Decision Audit Trail</h2>',
+        `<table><thead><tr><th>#</th><th>Decision</th><th>Manager (Account)</th><th>Timestamp (UTC)</th><th>Flags Acknowledged</th><th>Rationale</th></tr></thead><tbody>${approvalHistory
+          .map(
+            (entry, idx) =>
+              `<tr><td>${escapeXml(entry.sequence || idx + 1)}</td><td><strong>${escapeXml(String(entry.decision || '').replace(/_/g, ' '))}</strong></td><td>${escapeXml(entry.reviewerName || 'Hiring Manager')} (${escapeXml(entry.reviewerAccountId || 'unknown')})</td><td>${escapeXml(entry.approvedAt || '')}</td><td>${entry.flagsExplicitlyAcknowledged ? 'Yes (Reviewed)' : 'N/A'}</td><td>${escapeXml(entry.rationale || '')}</td></tr>`
+          )
+          .join('')}</tbody></table>`
+      ].join('\n')
+    : '';
+
   return [
     bannerHtml,
     '<h2>Candidate &amp; Loop Summary</h2>',
@@ -189,6 +202,7 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, i
     '<h2>Flagged Vague Judgements Without Observable Evidence</h2>',
     vagueHtml,
     followUpsHtml,
+    auditHistoryHtml,
     '<hr/>',
     `<p><em>Published by Interview Loop Kit inside Atlassian Forge (${escapeXml(new Date().toISOString())}). Zero external data egress. Human hiring manager accountability applies to all decisions.</em></p>`
   ].join('\n');
@@ -206,6 +220,7 @@ export function buildSubtaskDescription({ kit, competency, parentIssueKey, candi
     `Suggested Interviewer Role: ${competency.interviewerRole}`,
     '',
     `Competency Focus: ${competency.summary}`,
+    competency.roleSpecificProbe ? competency.roleSpecificProbe : null,
     '',
     '1. STAR Behavioural Questions to Ask:'
   ].filter((l) => l !== null);

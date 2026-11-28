@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateInterviewKit, stripMarkupToText } from '../src/domain/kitEngine.js';
-import { analyzeInterviewerFeedback, MEMO_COMMENT_MARKER } from '../src/domain/feedbackEngine.js';
+import {
+  COMPETENCY_CATALOG,
+  generateInterviewKit,
+  parseCustomCompetencies,
+  stripMarkupToText
+} from '../src/domain/kitEngine.js';
+import {
+  analyzeInterviewerFeedback,
+  evaluateApprovalGovernanceGate,
+  MEMO_COMMENT_MARKER
+} from '../src/domain/feedbackEngine.js';
 import {
   escapeXml,
   buildInterviewKitConfluenceHtml,
@@ -38,6 +47,8 @@ test('generateInterviewKit produces 4 competencies, 2 questions + follow-ups eac
 
   assert.equal(kit.workplaceSetting, 'Small Clinic & Healthcare Operations');
   assert.equal(kit.competencies.length, 4);
+  const uniqueProbes = new Set(kit.competencies.map((c) => c.roleSpecificProbe));
+  assert.equal(uniqueProbes.size, 4, 'Each competency should anchor to a distinct JD highlight probe');
   for (const comp of kit.competencies) {
     assert.equal(comp.questions.length, 2, `Competency ${comp.name} must have 2 behavioural questions`);
     for (const q of comp.questions) {
@@ -205,4 +216,159 @@ test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, d
   });
   assert.match(subtaskDesc, /Parent Candidate Issue: HIRE-1/);
   assert.match(subtaskDesc, /1-4 Anchored Scoring Rubric/);
+  assert.match(subtaskDesc, /JD-Anchored Probe:/);
+});
+
+test('Improvement 4: 12-competency catalog generates non-clinic Business Teams kits for Sales, HR, Finance, and Support JDs', () => {
+  assert.equal(COMPETENCY_CATALOG.length, 12);
+
+  const clinicOnlyIds = new Set([
+    'safety-hygiene-compliance',
+    'patient-family-communication',
+    'curriculum-care-adaptability'
+  ]);
+
+  // 1. B2B Sales Manager JD
+  const salesKit = generateInterviewKit({
+    roleTitle: 'B2B Account Executive',
+    jdText: `
+      <h2>Role Overview</h2>
+      <p>Drive B2B outbound pipeline and exceed quarterly revenue quota using Salesforce and HubSpot CRM.</p>
+      <ul>
+        <li>Run structured customer discovery calls, negotiate enterprise renewals, and maintain clean pipeline forecasts in Salesforce.</li>
+        <li>Partner with cross-functional marketing and customer success stakeholders on product launches and conversion funnel campaigns.</li>
+      </ul>
+    `,
+    issueKey: 'SALES-1'
+  });
+  assert.equal(salesKit.workplaceSetting, 'Sales & Account Management');
+  assert.equal(salesKit.competencies.length, 4);
+  assert.ok(salesKit.competencies.some((c) => c.id === 'sales-customer-discovery'));
+  assert.ok(salesKit.competencies.every((c) => !clinicOnlyIds.has(c.id)), 'Sales JD must not match clinic competencies');
+  assert.ok(salesKit.detectedTools.includes('Salesforce'));
+  assert.ok(salesKit.detectedTools.includes('HubSpot'));
+  assert.ok(salesKit.competencies.every((c) => c.roleSpecificProbe && c.roleSpecificProbe.includes('JD-Anchored Probe:')));
+
+  // 2. HR Generalist JD
+  const hrKit = generateInterviewKit({
+    roleTitle: 'HR Generalist & People Operations Specialist',
+    jdText: `
+      Own employee onboarding and offboarding workflows in BambooHR, manage payroll and benefits compliance,
+      coach managers on sensitive employee relations and performance reviews, and align cross-functional recruiting stakeholders.
+    `,
+    issueKey: 'HR-1'
+  });
+  assert.equal(hrKit.workplaceSetting, 'HR & People Operations');
+  assert.ok(hrKit.competencies.some((c) => c.id === 'hr-people-operations'));
+  assert.ok(hrKit.competencies.every((c) => !clinicOnlyIds.has(c.id)), 'HR JD must not match clinic competencies');
+  assert.ok(hrKit.detectedTools.includes('BambooHR'));
+  assert.ok(hrKit.detectedTools.includes('Payroll'));
+
+  // 3. Finance & Support check
+  const finKit = generateInterviewKit({
+    roleTitle: 'Finance Operations Controller',
+    jdText: 'Own monthly accounting close, QuickBooks reconciliation, SOC 2 internal controls, P&L budget forecasting, and vendor audits.',
+    issueKey: 'FIN-1'
+  });
+  assert.equal(finKit.workplaceSetting, 'Finance & Operations');
+  assert.ok(finKit.competencies.some((c) => c.id === 'finance-compliance-controls'));
+  assert.ok(finKit.competencies.every((c) => !clinicOnlyIds.has(c.id)));
+
+  const supKit = generateInterviewKit({
+    roleTitle: 'Customer Support Team Lead',
+    jdText: 'Triage Zendesk support tickets against strict SLA targets, reduce customer churn, maintain CSAT and knowledge base escalation playbooks.',
+    issueKey: 'SUP-1'
+  });
+  assert.equal(supKit.workplaceSetting, 'Customer Support & Success');
+  assert.ok(supKit.competencies.some((c) => c.id === 'support-sla-triage'));
+  assert.ok(supKit.competencies.every((c) => !clinicOnlyIds.has(c.id)));
+});
+
+test('Improvement 4: parseCustomCompetencies supports Confluence HTML tables and Markdown lists and prioritizes them in the kit', () => {
+  const confluenceTableJd = `
+    <h2>Role Overview</h2>
+    <p>Operations lead coordinating Jira workflows and quarterly vendor reviews.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>Bilingual Family Intake</td><td>Lead Coordinator</td><td>Guides Spanish-speaking families accurately through intake forms</td></tr>
+        <tr><td>Vendor SLA Auditing</td><td>Ops Director</td><td>Tracks vendor response times and resolves contract breaches</td></tr>
+      </tbody>
+    </table>
+  `;
+  const parsedTable = parseCustomCompetencies(confluenceTableJd);
+  assert.equal(parsedTable.length, 2);
+  assert.equal(parsedTable[0].name, 'Bilingual Family Intake');
+  assert.equal(parsedTable[0].interviewerRole, 'Lead Coordinator');
+
+  const kitFromTable = generateInterviewKit({
+    roleTitle: 'Operations Lead',
+    jdText: confluenceTableJd,
+    sourceType: 'confluence-page',
+    sourceRef: '9001',
+    issueKey: 'OPS-1'
+  });
+  assert.equal(kitFromTable.customCompetencyCount, 2);
+  assert.equal(kitFromTable.competencies.length, 4);
+  assert.equal(kitFromTable.competencies[0].isCustom, true);
+  assert.equal(kitFromTable.competencies[0].name, 'Bilingual Family Intake');
+  assert.equal(kitFromTable.competencies[1].isCustom, true);
+  assert.equal(kitFromTable.competencies[2].isCustom, false);
+  assert.equal(kitFromTable.competencies[0].questions.length, 2);
+  assert.ok(kitFromTable.competencies[0].rubric[1] && kitFromTable.competencies[0].rubric[4]);
+
+  const mdCustomJd = [
+    'Role: Growth Marketing Manager',
+    '## Custom Competencies',
+    '- Partner Co-Marketing (Owner: VP Marketing): Launches joint webinars with channel partners.',
+    '- Attribution Modeling — Connects GA4 funnel conversions to Salesforce pipeline.'
+  ].join('\n');
+  const parsedMd = parseCustomCompetencies(mdCustomJd);
+  assert.equal(parsedMd.length, 2);
+  assert.equal(parsedMd[0].name, 'Partner Co-Marketing');
+  assert.equal(parsedMd[0].interviewerRole, 'VP Marketing');
+  assert.equal(parsedMd[1].name, 'Attribution Modeling');
+});
+
+test('Improvement 4: evaluateApprovalGovernanceGate enforces explicit acknowledgement on PROCEED_TO_OFFER when flags exist', () => {
+  const flaggedMemo = {
+    biasRiskFlags: [{ category: 'Family', severity: 'HIGH' }],
+    missingScores: [{ competencyId: 'c1' }],
+    calibrationGaps: []
+  };
+
+  const blocked = evaluateApprovalGovernanceGate({
+    memo: flaggedMemo,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: false
+  });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.requiresAcknowledgement, true);
+  assert.match(blocked.reason, /bias risk flag/i);
+
+  const holdAllowed = evaluateApprovalGovernanceGate({
+    memo: flaggedMemo,
+    decision: 'HOLD_MORE_EVIDENCE',
+    acknowledgeUnresolvedFlags: false
+  });
+  assert.equal(holdAllowed.allowed, true);
+  assert.equal(holdAllowed.acknowledged, false);
+
+  const ackAllowed = evaluateApprovalGovernanceGate({
+    memo: flaggedMemo,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: true
+  });
+  assert.equal(ackAllowed.allowed, true);
+  assert.equal(ackAllowed.acknowledged, true);
+
+  const cleanMemo = { biasRiskFlags: [], missingScores: [], calibrationGaps: [] };
+  const cleanAllowed = evaluateApprovalGovernanceGate({
+    memo: cleanMemo,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: false
+  });
+  assert.equal(cleanAllowed.allowed, true);
+  assert.equal(cleanAllowed.requiresAcknowledgement, false);
 });
