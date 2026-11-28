@@ -23,9 +23,10 @@ import ForgeReconciler, {
   Text,
   TextArea,
   Textfield,
+  useProductContext,
   xcss
 } from '@forge/react';
-import { invoke, rovo } from '@forge/bridge';
+import { invoke, NavigationTarget, router, rovo } from '@forge/bridge';
 
 const cardStyle = xcss({
   padding: 'space.200',
@@ -85,6 +86,7 @@ function memoStatusBadge(memo, approval) {
 }
 
 const App = () => {
+  const productContext = useProductContext();
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -92,10 +94,11 @@ const App = () => {
   const [errorMsg, setErrorMsg] = useState(null);
   const [rovoAvailable, setRovoAvailable] = useState(false);
 
-  // Kit builder inputs
+  // Kit builder & Confluence publishing inputs
   const [selectedPageOption, setSelectedPageOption] = useState(null);
   const [manualPageId, setManualPageId] = useState('');
   const [roleOverride, setRoleOverride] = useState('');
+  const [selectedPublishSpace, setSelectedPublishSpace] = useState(null);
 
   // Quick structured feedback inputs
   const [fbInterviewer, setFbInterviewer] = useState('');
@@ -265,6 +268,88 @@ const App = () => {
     }
   };
 
+  const openJiraIssue = (issueKey) => {
+    router.open({ target: NavigationTarget.Issue, issueKey }).catch(() => {
+      const base = (productContext?.siteUrl || '').replace(/\/+$/, '');
+      router.open(base ? `${base}/browse/${issueKey}` : `/browse/${issueKey}`);
+    });
+  };
+
+  const openConfluencePath = (webUrlPath) => {
+    if (!webUrlPath) return;
+    const base = (productContext?.siteUrl || '').replace(/\/+$/, '');
+    router.open(base ? `${base}${webUrlPath}` : webUrlPath);
+  };
+
+  const handleCreateSubtasks = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('createInterviewerSubtasks');
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not create interviewer sub-tasks.');
+      } else {
+        setNotice(
+          res.createdCount > 0
+            ? `Assigned ${res.createdCount} interviewer task(s) (${res.skippedCount} already existed).`
+            : `All ${res.skippedCount} interviewer task(s) are already assigned — no duplicates created.`
+        );
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error creating interviewer sub-tasks.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishKitToConfluence = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('publishKitToConfluence', {
+        spaceId: selectedPublishSpace?.value || ''
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not publish Interview Kit to Confluence.');
+      } else {
+        setNotice(
+          `${res.updated ? 'Updated' : 'Published'} Confluence page "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) and recorded link in Jira comments.`
+        );
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error publishing Interview Kit to Confluence.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishDecisionToConfluence = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('publishDecisionBriefToConfluence', {
+        spaceId: selectedPublishSpace?.value || ''
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not publish Decision Brief to Confluence.');
+      } else {
+        setNotice(
+          `${res.updated ? 'Updated' : 'Published'} Hiring Decision Brief "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) in Confluence and linked it in Jira comments.`
+        );
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error publishing Decision Brief to Confluence.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading) {
     return (
       <Box padding="space.200">
@@ -280,6 +365,8 @@ const App = () => {
   const kit = state?.kit;
   const memo = state?.memo;
   const approval = state?.approval;
+  const subtasks = state?.subtasks || [];
+  const publishedPages = state?.publishedPages || {};
   const badge = memoStatusBadge(memo, approval);
 
   const pageOptions = [
@@ -287,6 +374,14 @@ const App = () => {
     ...(state?.confluencePages || []).map((p) => ({
       label: `${p.title} (ID: ${p.id})`,
       value: p.id
+    }))
+  ];
+
+  const spaceOptions = [
+    { label: 'Automatic (JD Space or first Global Space)', value: '' },
+    ...(state?.confluenceSpaces || []).map((s) => ({
+      label: `${s.name} (${s.key})`,
+      value: s.id
     }))
   ];
 
@@ -485,6 +580,85 @@ const App = () => {
                       </Stack>
                     </Box>
 
+                    {/* Bidirectional Jira & Confluence Workflow Actions */}
+                    <Box xcss={subtleBoxStyle}>
+                      <Stack space="space.150">
+                        <Heading size="xsmall">Interviewer Assignment &amp; Confluence Sharing</Heading>
+                        <Inline space="space.100" alignBlock="center" shouldWrap>
+                          <Button appearance="default" isDisabled={busy} onClick={handleCreateSubtasks}>
+                            {subtasks.length >= kit.competencies.length
+                              ? `Interviewer Tasks Assigned (${subtasks.length})`
+                              : `Create Interviewer Sub-tasks (${kit.competencies.length})`}
+                          </Button>
+                          <Button appearance="default" isDisabled={busy} onClick={handlePublishKitToConfluence}>
+                            {publishedPages?.kitPage
+                              ? 'Update Kit in Confluence'
+                              : 'Publish Kit to Confluence'}
+                          </Button>
+                          {publishedPages?.kitPage ? (
+                            <Button
+                              appearance="link"
+                              onClick={() => openConfluencePath(publishedPages.kitPage.webUrlPath)}
+                            >
+                              Open Confluence Kit (v{publishedPages.kitPage.versionNumber})
+                            </Button>
+                          ) : null}
+                        </Inline>
+
+                        {spaceOptions.length > 1 ? (
+                          <Box>
+                            <Label labelFor="publish-space-select">Target Confluence Space (for Kit &amp; Decision Brief)</Label>
+                            <Select
+                              inputId="publish-space-select"
+                              options={spaceOptions}
+                              value={selectedPublishSpace || spaceOptions[0]}
+                              onChange={(opt) => setSelectedPublishSpace(opt)}
+                            />
+                          </Box>
+                        ) : null}
+
+                        {subtasks.length > 0 ? (
+                          <DynamicTable
+                            head={{
+                              cells: [
+                                { key: 'issue', content: 'Jira Task' },
+                                { key: 'comp', content: 'Competency' },
+                                { key: 'owner', content: 'Suggested Owner' }
+                              ]
+                            }}
+                            rows={subtasks.map((st) => ({
+                              key: `${st.competencyId}-${st.issueKey}`,
+                              cells: [
+                                {
+                                  key: 'issue',
+                                  content: (
+                                    <Inline space="space.075" alignBlock="center" shouldWrap>
+                                      <Button
+                                        appearance="link"
+                                        spacing="none"
+                                        onClick={() => openJiraIssue(st.issueKey)}
+                                      >
+                                        {st.issueKey}
+                                      </Button>
+                                      <Lozenge appearance={st.mode === 'linked-task' ? 'moved' : 'inprogress'}>
+                                        {st.mode === 'linked-task' ? 'Linked Task' : 'Sub-task'}
+                                      </Lozenge>
+                                    </Inline>
+                                  )
+                                },
+                                { key: 'comp', content: st.competencyName },
+                                { key: 'owner', content: st.interviewerRole }
+                              ]
+                            }))}
+                          />
+                        ) : (
+                          <HelperMessage>
+                            1-click assignment creates 1 Jira sub-task per competency (or linked Task if sub-tasks are disabled in this project) with STAR questions and rubric pre-filled.
+                          </HelperMessage>
+                        )}
+                      </Stack>
+                    </Box>
+
                     {/* Competencies + 2 Behavioural Questions + 1-4 Rubric */}
                     {kit.competencies.map((comp) => (
                       <Box key={comp.id} xcss={cardStyle}>
@@ -498,14 +672,14 @@ const App = () => {
                           <Text>{comp.summary}</Text>
 
                           <Heading size="xxsmall">Behavioural Questions &amp; Follow-Ups</Heading>
-                          {comp.questions.map((q, qIdx) => (
+                          {(comp.questions || []).map((q, qIdx) => (
                             <Box key={q.id} xcss={subtleBoxStyle}>
                               <Stack space="space.075">
                                 <Text weight="bold">
                                   Q{qIdx + 1}: {q.prompt}
                                 </Text>
                                 <List type="unordered">
-                                  {q.followUps.map((fu, fuIdx) => (
+                                  {(q.followUps || []).map((fu, fuIdx) => (
                                     <ListItem key={fuIdx}>Follow-up: {fu}</ListItem>
                                   ))}
                                 </List>
@@ -533,7 +707,7 @@ const App = () => {
                                     </Lozenge>
                                   )
                                 },
-                                { key: 'anchor', content: comp.rubric[lvl] }
+                                { key: 'anchor', content: comp.rubric?.[lvl] || '' }
                               ]
                             }))}
                           />
@@ -555,7 +729,7 @@ const App = () => {
                               { key: 'safe', content: 'Ask This Instead' }
                             ]
                           }}
-                          rows={kit.doNotAsk.map((item, idx) => ({
+                          rows={(kit.doNotAsk || []).map((item, idx) => ({
                             key: `dna-${idx}`,
                             cells: [
                               { key: 'cat', content: <Text weight="bold">{item.category}</Text> },
@@ -796,11 +970,31 @@ const App = () => {
                           </Stack>
                         ) : null}
 
-                        <Inline space="space.100">
+                        <Inline space="space.100" shouldWrap>
                           <Button appearance="default" isDisabled={busy} onClick={handlePostDraftComment}>
                             Post Draft Memo as Jira Comment
                           </Button>
+                          <Button appearance="default" isDisabled={busy} onClick={handlePublishDecisionToConfluence}>
+                            {publishedPages?.decisionPage
+                              ? 'Update Decision Brief in Confluence'
+                              : approval
+                                ? 'Publish Approved Brief to Confluence'
+                                : 'Publish Draft Brief to Confluence'}
+                          </Button>
+                          {publishedPages?.decisionPage ? (
+                            <Button
+                              appearance="link"
+                              onClick={() => openConfluencePath(publishedPages.decisionPage.webUrlPath)}
+                            >
+                              Open Confluence Brief (v{publishedPages.decisionPage.versionNumber})
+                            </Button>
+                          ) : null}
                         </Inline>
+                        {publishedPages?.decisionPage ? (
+                          <Text size="small">
+                            Archived in Confluence: "{publishedPages.decisionPage.title}" (Page ID: {publishedPages.decisionPage.pageId})
+                          </Text>
+                        ) : null}
                       </Stack>
                     </Box>
 

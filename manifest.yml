@@ -3,6 +3,15 @@ app:
     name: nodejs24.x
     memoryMB: 256
   id: ari:cloud:ecosystem::app/538f857b-bca0-4b20-b250-deea853c2eb9
+  rovo:
+    tag: loopkit
+    description: Structured interview kits and evidence-based hiring decision memos without auto-deciding.
+    keywords:
+      - hiring
+      - interview
+      - rubric
+      - feedback
+      - debrief
 
 modules:
   jira:issuePanel:
@@ -13,6 +22,23 @@ modules:
         function: panel-resolver
       title: Interview Loop Kit
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectPage:
+    - key: hiring-loop-hub
+      resource: project-hub
+      render: native
+      resolver:
+        function: hub-resolver
+      title: Hiring Loop Hub
+
+  confluence:contentAction:
+    - key: start-hiring-loop-action
+      resource: confluence-action
+      render: native
+      resolver:
+        function: conf-action-resolver
+      title: Start Hiring Loop in Jira
+      viewportSize: medium
 
   rovo:agent:
     - key: interview-kit-builder
@@ -137,6 +163,10 @@ modules:
   function:
     - key: panel-resolver
       handler: index.panelHandler
+    - key: hub-resolver
+      handler: index.hubHandler
+    - key: conf-action-resolver
+      handler: index.confluenceActionHandler
     - key: rovo-build-kit
       handler: index.buildInterviewKitAction
     - key: rovo-analyze-feedback
@@ -147,6 +177,10 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: project-hub
+    path: src/frontend/projectHub.jsx
+  - key: confluence-action
+    path: src/frontend/confluenceAction.jsx
 
 permissions:
   scopes:

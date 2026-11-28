@@ -2,6 +2,19 @@
 
 All notable changes to **Interview Loop Kit** are documented here.
 
+## [2.5.0] - 2026-11-29 (development)
+### Added
+- **Project Hiring Pipeline Hub (`jira:projectPage` — `Hiring Loop Hub`):** Project-level dashboard comparing candidate score coverage, calibration splits, vague-note and protected-characteristic bias flags, interviewer sub-task status, Confluence links, and human approvals.
+- **1-Click Zero-CLI Fictional Demo Seeder:** Confirmation-modal-gated **"Load Fictional Demo Loop"** inside `Hiring Loop Hub` (`api.asApp()`, zero external egress) creating/reusing 1 Confluence JD and 3 fictional candidates (missing score, 2-point calibration split, and HIGH-severity bias risk flag).
+- **Confluence JD Entry (`confluence:contentAction` — `Start Hiring Loop in Jira`):** Launches from Confluence page `•••` → `Apps` to preview competencies, create a linked Jira candidate issue, initialize the structured interview kit, and optionally assign 4 interviewer sub-tasks.
+- **1-Click Interviewer Sub-task Assignment:** Idempotently creates 4 competency-specific Jira sub-tasks (with automatic linked-Task fallback if sub-task issue types are disabled) pre-filled with STAR questions, 1–4 rubrics, and Do-Not-Ask reminders.
+- **Confluence Kit & Decision Brief Publishing:** Idempotent create-or-update publishing of Interview Kits and Draft/Approved Hiring Decision Briefs to Confluence using the existing `write:page:confluence` scope, with automatic Jira comment links ignored by the feedback analyzer.
+- **2027-01-05 `app.rovo` Metadata:** Added `app.rovo` (`tag`, `description`, `keywords`) to `manifest.yml` for `rovo:mcp` compliance (zero new scopes, zero changes to Rovo actions).
+### Fixed
+- Hardened `loadInterviewKit` Jira issue property fallback and UI Kit rendering so partial issue-property mirrors never cause crashes on KVS miss across environments.
+### Removed
+- Removed unused development `demoOpsHandler` code from `src/index.js`.
+
 ## [2.3.0] - 2026-11-27
 ### Improved
 - Compacted the Jira Issue Panel **Competency Evidence Matrix** and **Flagged Vague Judgements** tables from 4 columns to 3 columns so status lozenges and coaching text never clip horizontally in narrow Jira split-pane issue views.

@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateInterviewKit, stripMarkupToText } from '../src/domain/kitEngine.js';
 import { analyzeInterviewerFeedback, MEMO_COMMENT_MARKER } from '../src/domain/feedbackEngine.js';
+import {
+  escapeXml,
+  buildInterviewKitConfluenceHtml,
+  buildDecisionBriefConfluenceHtml,
+  buildSubtaskDescription
+} from '../src/domain/confluenceFormatter.js';
 
 const CLINIC_JD_HTML = `
 <h2>Oakridge Pediatric Clinic — Clinic Operations &amp; Family Care Coordinator</h2>
@@ -135,4 +141,68 @@ test('analyzeInterviewerFeedback flags protected-characteristic bias risk mentio
   assert.equal(memo.biasRiskFlags.length, 1);
   assert.equal(memo.biasRiskFlags[0].severity, 'HIGH');
   assert.equal(memo.evidenceReadiness, 'NEEDS_MORE_EVIDENCE');
+});
+
+test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, decision brief, and subtasks', () => {
+  assert.equal(escapeXml('A & B <tag> "quote"'), 'A &amp; B &lt;tag&gt; &quot;quote&quot;');
+
+  const kit = generateInterviewKit({
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    jdText: CLINIC_JD_HTML,
+    sourceType: 'confluence-page',
+    sourceRef: '3538952',
+    sourceTitle: 'JD: Clinic & Care',
+    issueKey: 'HIRE-1'
+  });
+
+  const kitHtml = buildInterviewKitConfluenceHtml({
+    kit,
+    issueKey: 'HIRE-1',
+    candidateName: 'Priya Nair <Fictional>'
+  });
+  assert.match(kitHtml, /ac:structured-macro ac:name="info"/);
+  assert.match(kitHtml, /ac:structured-macro ac:name="warning"/);
+  assert.match(kitHtml, /Priya Nair &lt;Fictional&gt;/);
+  assert.match(kitHtml, /Do Not Ask/);
+
+  const memo = analyzeInterviewerFeedback({
+    kit,
+    comments: [
+      {
+        id: 'x1',
+        authorName: 'App',
+        bodyText: '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]\nPublished Kit page'
+      }
+    ],
+    candidateName: 'Priya Nair',
+    issueKey: 'HIRE-1'
+  });
+  assert.equal(memo.feedbackCommentCount, 0, 'Confluence publish link comments must be ignored in feedback analysis');
+
+  const draftBriefHtml = buildDecisionBriefConfluenceHtml({ kit, memo, approval: null, issueKey: 'HIRE-1' });
+  assert.match(draftBriefHtml, /DRAFT DECISION BRIEF — HUMAN APPROVAL REQUIRED/);
+
+  const approvedBriefHtml = buildDecisionBriefConfluenceHtml({
+    kit,
+    memo,
+    approval: {
+      decision: 'PROCEED_TO_OFFER',
+      reviewerName: 'Marcus Bennett',
+      reviewerAccountId: 'acct-1',
+      approvedAt: '2026-11-29T00:00:00.000Z',
+      rationale: 'Strong verified safety and family communication evidence.'
+    },
+    issueKey: 'HIRE-1'
+  });
+  assert.match(approvedBriefHtml, /HUMAN DECISION RECORDED: PROCEED TO OFFER/);
+  assert.match(approvedBriefHtml, /Marcus Bennett/);
+
+  const subtaskDesc = buildSubtaskDescription({
+    kit,
+    competency: kit.competencies[0],
+    parentIssueKey: 'HIRE-1',
+    candidateName: 'Priya Nair'
+  });
+  assert.match(subtaskDesc, /Parent Candidate Issue: HIRE-1/);
+  assert.match(subtaskDesc, /1-4 Anchored Scoring Rubric/);
 });

@@ -1,6 +1,12 @@
 import Resolver from '@forge/resolver';
 import { generateInterviewKit } from './domain/kitEngine.js';
 import { analyzeInterviewerFeedback } from './domain/feedbackEngine.js';
+import { DEMO_DATASET } from './domain/demoSeedData.js';
+import {
+  buildInterviewKitConfluenceHtml,
+  buildDecisionBriefConfluenceHtml,
+  buildSubtaskDescription
+} from './domain/confluenceFormatter.js';
 import {
   getJiraIssue,
   getJiraIssueComments,
@@ -11,23 +17,31 @@ import {
   loadDecisionMemo,
   saveHumanApproval,
   loadHumanApproval,
+  saveSubtaskAssignments,
+  loadSubtaskAssignments,
+  savePublishedPages,
+  loadPublishedPages,
   getConfluencePageById,
   findConfluencePageByTitle,
   listConfluencePages,
   listConfluenceSpaces,
   createConfluencePage,
+  upsertConfluencePage,
   listJiraProjects,
   getProjectIssueTypes,
   searchJiraIssues,
-  createJiraIssue
+  createJiraIssue,
+  linkJiraIssues
 } from './services/atlassianService.js';
+
+const CONFLUENCE_PUBLISH_COMMENT_MARKER = '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]';
 
 /**
  * Shared orchestration for building and storing an Interview Kit.
  * Used by:
  * 1. Rovo Agent (`interview-kit-builder`)
  * 2. Atlassian MCP (`rovo:mcp` -> `build-interview-kit`)
- * 3. Jira Issue Panel UI Kit (`jira:issuePanel`)
+ * 3. Jira Issue Panel (`jira:issuePanel`) & Confluence Content Action (`confluence:contentAction`)
  */
 async function executeBuildInterviewKit({ issueKey, confluencePageId, confluencePageTitle, roleTitle }) {
   if (!issueKey) {
@@ -124,6 +138,157 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
 }
 
 /**
+ * Shared idempotent orchestration to create 1 Jira sub-task (or linked Task fallback)
+ * per competency in the stored Interview Kit.
+ */
+async function executeCreateInterviewerSubtasks({ issueKey }) {
+  if (!issueKey) {
+    throw new Error('issueKey is required.');
+  }
+  const [issue, kit, existingAssignments] = await Promise.all([
+    getJiraIssue(issueKey),
+    loadInterviewKit(issueKey),
+    loadSubtaskAssignments(issueKey)
+  ]);
+
+  if (!kit || !Array.isArray(kit.competencies) || kit.competencies.length === 0) {
+    return { ok: false, error: 'Build an interview kit first before creating interviewer sub-tasks.' };
+  }
+
+  const issueTypes = await getProjectIssueTypes(issue.projectKey);
+  const subtaskType = issueTypes.find((t) => t.subtask);
+  const fallbackTaskType =
+    issueTypes.find((t) => !t.subtask && /task|story|candidate/i.test(t.name)) ||
+    issueTypes.find((t) => !t.subtask) ||
+    issueTypes[0];
+
+  if (!subtaskType && !fallbackTaskType) {
+    return { ok: false, error: `No creatable issue type found in project ${issue.projectKey}.` };
+  }
+
+  const liveSubtasks = Array.isArray(issue.subtasks) ? issue.subtasks : [];
+  const assignments = [...existingAssignments];
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const comp of kit.competencies) {
+    const expectedSummary = `[Interview] ${comp.name} — ${comp.interviewerRole}`.slice(0, 250);
+
+    // Idempotency check against KVS record or live Jira subtasks on the parent issue
+    const alreadyInKvs = assignments.find((a) => a.competencyId === comp.id && a.issueKey);
+    const alreadyInJira = liveSubtasks.find(
+      (st) => st.summary && st.summary.toLowerCase().includes(comp.name.toLowerCase())
+    );
+
+    if (alreadyInKvs) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (alreadyInJira) {
+      assignments.push({
+        competencyId: comp.id,
+        competencyName: comp.name,
+        interviewerRole: comp.interviewerRole,
+        issueKey: alreadyInJira.key,
+        summary: alreadyInJira.summary,
+        status: alreadyInJira.status || 'To Do',
+        mode: 'subtask',
+        createdAt: new Date().toISOString()
+      });
+      skippedCount += 1;
+      continue;
+    }
+
+    const descriptionText = buildSubtaskDescription({
+      kit,
+      competency: comp,
+      parentIssueKey: issue.key,
+      candidateName: issue.summary
+    });
+
+    let createdIssue = null;
+    let mode = 'subtask';
+
+    if (subtaskType && !issue.isSubtask) {
+      try {
+        createdIssue = await createJiraIssue({
+          projectKey: issue.projectKey,
+          issueTypeId: subtaskType.id,
+          summary: expectedSummary,
+          descriptionText,
+          labels: ['interview-loop-subtask'],
+          parentKey: issue.key
+        });
+      } catch (err) {
+        console.warn(`Sub-task creation fell back to linked Task for ${issue.key}/${comp.id}:`, err.message);
+      }
+    }
+
+    if (!createdIssue) {
+      mode = 'linked-task';
+      createdIssue = await createJiraIssue({
+        projectKey: issue.projectKey,
+        issueTypeId: fallbackTaskType.id,
+        summary: expectedSummary,
+        descriptionText,
+        labels: ['interview-loop-subtask']
+      });
+      await linkJiraIssues({
+        inwardIssueKey: issue.key,
+        outwardIssueKey: createdIssue.key,
+        linkTypeName: 'Relates'
+      });
+    }
+
+    assignments.push({
+      competencyId: comp.id,
+      competencyName: comp.name,
+      interviewerRole: comp.interviewerRole,
+      issueKey: createdIssue.key,
+      summary: expectedSummary,
+      status: 'To Do',
+      mode,
+      createdAt: new Date().toISOString()
+    });
+    createdCount += 1;
+  }
+
+  await saveSubtaskAssignments(issue.key, assignments);
+
+  return {
+    ok: true,
+    issueKey: issue.key,
+    createdCount,
+    skippedCount,
+    subtasks: assignments
+  };
+}
+
+/**
+ * Resolve target Confluence spaceId: explicit input > linked JD page's space > first global space.
+ */
+async function resolveTargetConfluenceSpaceId({ requestedSpaceId, kit }) {
+  if (requestedSpaceId && String(requestedSpaceId).trim()) {
+    return String(requestedSpaceId).trim();
+  }
+  if (kit?.source?.type === 'confluence-page' && kit?.source?.ref) {
+    try {
+      const sourcePage = await getConfluencePageById(kit.source.ref);
+      if (sourcePage.spaceId) return sourcePage.spaceId;
+    } catch {
+      // Fall through to space listing
+    }
+  }
+  const spaces = await listConfluenceSpaces();
+  if (spaces.length === 0) {
+    throw new Error('No Confluence spaces found on this site.');
+  }
+  const preferred = spaces.find((s) => s.type === 'global') || spaces[0];
+  return preferred.id;
+}
+
+/**
  * Resolve issueKey from either explicit action inputs or Rovo contextual payload.
  */
 function extractIssueKey(payload) {
@@ -137,7 +302,7 @@ function extractIssueKey(payload) {
 }
 
 // ============================================================================
-// 1. Rovo Agent & Atlassian MCP Action Handlers
+// 1. Rovo Agent & Atlassian MCP Action Handlers (Unchanged compatibility layer)
 // ============================================================================
 
 export async function buildInterviewKitAction(payload, context) {
@@ -243,19 +408,25 @@ export const panelResolvers = {
     if (!issueKey) {
       return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
     }
-    const [issue, comments, kit, memo, approval] = await Promise.all([
+    const [issue, comments, kit, memo, approval, subtasks, publishedPages] = await Promise.all([
       getJiraIssue(issueKey),
       getJiraIssueComments(issueKey),
       loadInterviewKit(issueKey),
       loadDecisionMemo(issueKey),
-      loadHumanApproval(issueKey)
+      loadHumanApproval(issueKey),
+      loadSubtaskAssignments(issueKey),
+      loadPublishedPages(issueKey)
     ]);
 
     let confluencePages = [];
+    let confluenceSpaces = [];
     try {
-      confluencePages = await listConfluencePages(15);
+      [confluencePages, confluenceSpaces] = await Promise.all([
+        listConfluencePages(15),
+        listConfluenceSpaces()
+      ]);
     } catch (err) {
-      console.warn('listConfluencePages optional lookup skipped:', err.message);
+      console.warn('Confluence optional lookup skipped:', err.message);
     }
 
     return {
@@ -265,7 +436,10 @@ export const panelResolvers = {
       kit: kit || null,
       memo: memo || null,
       approval: approval || null,
-      confluencePages
+      subtasks,
+      publishedPages,
+      confluencePages,
+      confluenceSpaces
     };
   },
 
@@ -330,253 +504,514 @@ export const panelResolvers = {
     };
     await saveHumanApproval(issueKey, approval);
     return { ok: true, approval };
+  },
+
+  async createInterviewerSubtasks({ context }) {
+    const issueKey = context?.extension?.issue?.key;
+    if (!issueKey) {
+      return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
+    }
+    try {
+      return await executeCreateInterviewerSubtasks({ issueKey });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  async publishKitToConfluence({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    if (!issueKey) {
+      return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
+    }
+    try {
+      const [issue, kit, publishedPages] = await Promise.all([
+        getJiraIssue(issueKey),
+        loadInterviewKit(issueKey),
+        loadPublishedPages(issueKey)
+      ]);
+      if (!kit) {
+        return { ok: false, error: 'Build an interview kit first before publishing to Confluence.' };
+      }
+
+      const spaceId = await resolveTargetConfluenceSpaceId({
+        requestedSpaceId: payload?.spaceId,
+        kit
+      });
+      const title = `Interview Kit: ${kit.roleTitle} (${issue.key})`.slice(0, 250);
+      const htmlBody = buildInterviewKitConfluenceHtml({
+        kit,
+        issueKey: issue.key,
+        candidateName: issue.summary
+      });
+
+      const page = await upsertConfluencePage({
+        spaceId,
+        title,
+        htmlBody,
+        existingPageId: publishedPages?.kitPage?.pageId || null,
+        versionMessage: `Published Interview Kit for ${issue.key}`
+      });
+
+      const kitPageRecord = {
+        pageId: page.id,
+        title: page.title,
+        spaceId: page.spaceId,
+        webUrlPath: page.webUrlPath,
+        versionNumber: page.versionNumber,
+        publishedAt: new Date().toISOString()
+      };
+      const updatedPublished = { ...publishedPages, kitPage: kitPageRecord };
+      await savePublishedPages(issue.key, updatedPublished);
+
+      await addJiraIssueComment(
+        issue.key,
+        [
+          CONFLUENCE_PUBLISH_COMMENT_MARKER,
+          `Published Interview Kit to Confluence: "${page.title}" (Page ID: ${page.id}, v${page.versionNumber})`,
+          `Path: ${page.webUrlPath}`
+        ].join('\n')
+      );
+
+      return {
+        ok: true,
+        page: kitPageRecord,
+        created: page.created,
+        updated: page.updated
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  async publishDecisionBriefToConfluence({ payload, context }) {
+    const issueKey = context?.extension?.issue?.key;
+    if (!issueKey) {
+      return { ok: false, error: 'Could not determine Jira issue key from panel context.' };
+    }
+    try {
+      const [issue, kit, memo, approval, publishedPages] = await Promise.all([
+        getJiraIssue(issueKey),
+        loadInterviewKit(issueKey),
+        loadDecisionMemo(issueKey),
+        loadHumanApproval(issueKey),
+        loadPublishedPages(issueKey)
+      ]);
+      if (!memo) {
+        return { ok: false, error: 'Draft a decision memo first before publishing to Confluence.' };
+      }
+
+      const spaceId = await resolveTargetConfluenceSpaceId({
+        requestedSpaceId: payload?.spaceId,
+        kit
+      });
+      const statusTag = approval ? 'Approved' : 'Draft';
+      const title = `Hiring Decision Brief: ${issue.summary} (${issue.key})`.slice(0, 250);
+      const htmlBody = buildDecisionBriefConfluenceHtml({
+        kit,
+        memo,
+        approval,
+        issueKey: issue.key
+      });
+
+      const page = await upsertConfluencePage({
+        spaceId,
+        title,
+        htmlBody,
+        existingPageId: publishedPages?.decisionPage?.pageId || null,
+        versionMessage: `Published ${statusTag} Hiring Decision Brief for ${issue.key}`
+      });
+
+      const decisionPageRecord = {
+        pageId: page.id,
+        title: page.title,
+        spaceId: page.spaceId,
+        webUrlPath: page.webUrlPath,
+        versionNumber: page.versionNumber,
+        approvalStatus: approval ? approval.decision : 'DRAFT_PENDING_HUMAN_APPROVAL',
+        publishedAt: new Date().toISOString()
+      };
+      const updatedPublished = { ...publishedPages, decisionPage: decisionPageRecord };
+      await savePublishedPages(issue.key, updatedPublished);
+
+      await addJiraIssueComment(
+        issue.key,
+        [
+          CONFLUENCE_PUBLISH_COMMENT_MARKER,
+          `Published Hiring Decision Brief (${statusTag}) to Confluence: "${page.title}" (Page ID: ${page.id}, v${page.versionNumber})`,
+          `Path: ${page.webUrlPath}`
+        ].join('\n')
+      );
+
+      return {
+        ok: true,
+        page: decisionPageRecord,
+        created: page.created,
+        updated: page.updated
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
   }
 };
 
-const ResolverClass = typeof Resolver === 'function' ? Resolver : Resolver.default;
-const resolver = new ResolverClass();
-for (const [name, fn] of Object.entries(panelResolvers)) {
-  resolver.define(name, fn);
-}
-
-export const panelHandler = resolver.getDefinitions();
-
 // ============================================================================
-// 3. Development-Only Demo Seeding & Live Verification Webtrigger
-//    Disabled by default (returns 403) unless ENABLE_DEMO_TRIGGER === 'true'.
+// 3. Jira Project Page Resolver (`jira:projectPage` — Hiring Loop Hub + 1-Click Demo)
 // ============================================================================
 
-const DEMO_JD_TITLE = 'Job Description: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)';
-const DEMO_JD_HTML = `
-<h2>Role Overview</h2>
-<p>Oakridge Pediatric Clinic &amp; Early Care Hub (fictional 14-person family clinic and adjacent preschool wellness room) is hiring a <strong>Clinic Operations &amp; Family Care Coordinator</strong> to anchor front-desk check-in, parent communication, patient triage scheduling, and strict hygiene/privacy compliance.</p>
-<h2>Key Responsibilities</h2>
-<ul>
-  <li>Manage front-desk patient check-in, appointment scheduling, insurance verification, and EHR chart accuracy during busy morning and after-school rush periods.</li>
-  <li>Communicate empathetically with anxious parents and caregivers about wait times, allergy flags, immunization documentation, and clinic policies.</li>
-  <li>Follow and verify strict infection-control, room sanitization, HIPAA privacy, and medication/allergy safety checklists without cutting corners.</li>
-  <li>Coordinate clean shift handoffs between nurses, pediatric clinicians, and early-care room assistants when urgent walk-ins or staff absences occur.</li>
-  <li>Spot recurring intake or scheduling bottlenecks and maintain clear handoff logs for the Practice Manager.</li>
-</ul>
-<h2>Requirements</h2>
-<ul>
-  <li>2+ years in a clinic front desk, pediatric office, childcare centre administration, or high-trust customer operations environment.</li>
-  <li>Proven accuracy with EHR/scheduling systems, incident logs, and confidential family records.</li>
-  <li>Calm de-escalation skills and dependable opening-shift attendance (7:30 AM - 4:00 PM weekdays).</li>
-</ul>
-`;
-
-function jsonResponse(statusCode, body) {
-  return {
-    statusCode,
-    headers: { 'Content-Type': ['application/json'] },
-    body: JSON.stringify(body, null, 2)
-  };
-}
-
-export async function demoOpsHandler(request) {
-  if (process.env.ENABLE_DEMO_TRIGGER !== 'true') {
-    return jsonResponse(403, {
-      ok: false,
-      error: 'Demo trigger is disabled. Set ENABLE_DEMO_TRIGGER=true in development environment to run demo seeding/verification.'
-    });
-  }
-
-  let body = {};
-  try {
-    body = request?.body ? JSON.parse(request.body) : {};
-  } catch {
-    body = {};
-  }
-  const op = body.op || request?.queryParameters?.op?.[0] || 'status';
-
-  try {
-    if (op === 'status') {
-      const [projects, spaces, pages] = await Promise.all([
-        listJiraProjects(),
-        listConfluenceSpaces(),
-        listConfluencePages(20)
-      ]);
-      return jsonResponse(200, { ok: true, projects, spaces, pages });
+export const hubResolvers = {
+  async getProjectHubState({ payload, context }) {
+    const projectKey = (payload?.projectKey || context?.extension?.project?.key || '').trim();
+    if (!projectKey) {
+      return { ok: false, error: 'Could not determine Jira project key from project page context.' };
     }
 
-    if (op === 'seed') {
-      const spaces = await listConfluenceSpaces();
-      if (spaces.length === 0) {
-        return jsonResponse(400, { ok: false, error: 'No Confluence spaces found on site.' });
-      }
-      const targetSpace = spaces.find((s) => s.type === 'global') || spaces[0];
+    try {
+      const [rawIssues, confluenceSpaces] = await Promise.all([
+        searchJiraIssues(`project = "${projectKey}" ORDER BY updated DESC`, { maxResults: 25 }),
+        listConfluenceSpaces().catch(() => [])
+      ]);
 
-      // 1. Ensure Confluence JD page exists (idempotent by title)
-      const existingPages = await listConfluencePages(50);
-      let jdPage = existingPages.find((p) => p.title === DEMO_JD_TITLE);
+      // Exclude interviewer sub-tasks from candidate pipeline table
+      const candidateIssues = rawIssues.filter(
+        (i) => !i.isSubtask && !(i.labels || []).includes('interview-loop-subtask')
+      );
+
+      const candidates = await Promise.all(
+        candidateIssues.map(async (issue) => {
+          const [kit, memo, approval, subtasks, publishedPages] = await Promise.all([
+            loadInterviewKit(issue.key),
+            loadDecisionMemo(issue.key),
+            loadHumanApproval(issue.key),
+            loadSubtaskAssignments(issue.key),
+            loadPublishedPages(issue.key)
+          ]);
+
+          const competencyCount = kit?.competencies?.length || 0;
+          const evidenceRows = memo?.evidenceTable || [];
+          const scoredRows = evidenceRows.filter((r) => r.scoreCount > 0 && r.averageScore !== null);
+          const averageScore = scoredRows.length > 0
+            ? Number((scoredRows.reduce((sum, r) => sum + r.averageScore, 0) / scoredRows.length).toFixed(2))
+            : null;
+
+          return {
+            key: issue.key,
+            summary: issue.summary,
+            jiraStatus: issue.status,
+            roleTitle: kit?.roleTitle || 'Kit not built yet',
+            hasKit: Boolean(kit),
+            competencyCount,
+            scoredCount: scoredRows.length,
+            averageScore,
+            hasMemo: Boolean(memo),
+            evidenceReadiness: memo?.evidenceReadiness || 'NOT_ANALYZED',
+            vagueFlagCount: memo?.vagueJudgementFlags?.length || 0,
+            biasFlagCount: memo?.biasRiskFlags?.length || 0,
+            missingScoreCount: memo?.missingScores?.length || 0,
+            calibrationGapCount: memo?.calibrationGaps?.length || 0,
+            approvalDecision: approval?.decision || null,
+            reviewerName: approval?.reviewerName || null,
+            approvedAt: approval?.approvedAt || null,
+            subtaskCount: subtasks.length,
+            hasPublishedKit: Boolean(publishedPages?.kitPage),
+            hasPublishedDecision: Boolean(publishedPages?.decisionPage),
+            isDemo: (issue.labels || []).includes('interview-loop-demo')
+          };
+        })
+      );
+
+      const kpis = {
+        totalCandidates: candidates.length,
+        kitsReady: candidates.filter((c) => c.hasKit).length,
+        calibrationGapCandidates: candidates.filter((c) => c.calibrationGapCount > 0).length,
+        biasOrMissingCandidates: candidates.filter(
+          (c) => c.biasFlagCount > 0 || c.missingScoreCount > 0 || c.vagueFlagCount > 0
+        ).length,
+        biasRiskCandidates: candidates.filter((c) => c.biasFlagCount > 0).length,
+        humanApprovedCount: candidates.filter((c) => Boolean(c.approvalDecision)).length
+      };
+
+      return {
+        ok: true,
+        projectKey,
+        kpis,
+        candidates,
+        confluenceSpaces
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  async loadSampleHiringLoop({ payload, context }) {
+    const projectKey = (payload?.projectKey || context?.extension?.project?.key || '').trim();
+    if (!projectKey) {
+      return { ok: false, error: 'Could not determine target Jira project key.' };
+    }
+
+    try {
+      // 1. Optional Confluence JD page creation (idempotent; degrades cleanly if Confluence has no space)
+      let jdPage = null;
       let jdCreated = false;
-      if (!jdPage) {
-        jdPage = await createConfluencePage({
-          spaceId: targetSpace.id,
-          title: DEMO_JD_TITLE,
-          htmlBody: DEMO_JD_HTML
-        });
-        jdCreated = true;
-      }
+      let confluenceWarning = null;
+      try {
+        const spaces = await listConfluenceSpaces();
+        const targetSpace =
+          (payload?.spaceId && spaces.find((s) => s.id === String(payload.spaceId))) ||
+          spaces.find((s) => s.type === 'global') ||
+          spaces[0];
 
-      // 2. Discover target Jira project
-      const projects = await listJiraProjects();
-      if (projects.length === 0) {
-        return jsonResponse(400, { ok: false, error: 'No Jira project found on site. Create a Jira project first.' });
-      }
-      const targetProject = (body.projectKey && projects.find((p) => p.key === body.projectKey)) || projects[0];
-      const issueTypes = await getProjectIssueTypes(targetProject.key);
-      const taskType = issueTypes.find((t) => !t.subtask && /task|story|candidate/i.test(t.name)) || issueTypes.find((t) => !t.subtask) || issueTypes[0];
-
-      // 3. Seed 2 fictional candidate issues (idempotent via label + summary check)
-      const existingIssues = await searchJiraIssues(`project = "${targetProject.key}" AND labels = "interview-loop-demo"`);
-
-      const candidatesSpec = [
-        {
-          summary: 'Candidate: Priya Nair — Clinic Operations & Family Care Coordinator (Fictional)',
-          description: [
-            'Fictional demo candidate for Codegeist 2026 Interview Loop Kit.',
-            `Confluence JD Page ID: ${jdPage.id}`,
-            `Role: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)`,
-            'Stage: Final Debrief — 3 interviewer feedback comments recorded (contains strong observable evidence plus intentional vague phrases and 1 missing competency score to demonstrate quality flags).'
-          ].join('\n'),
-          comments: [
-            [
-              'Interviewer: Dr. Hannah Sato (Clinical Lead)',
-              'Safety, Hygiene & Protocol Adherence (4/4): Described catching an unlabeled allergy wristband during a busy 8:15 AM flu-clinic rush; immediately paused check-in, verified the chart with the nurse, documented the near-miss in the incident log, and added a two-person red-sticker check that reduced check-in misses to zero over 6 months.',
-              'Team Handoffs, Reliability & Coaching (3/4): Explained how she wrote a 5-bullet shift handoff note covering pending lab callbacks and follow-up immunization forms before handing over to the afternoon coordinator.'
-            ].join('\n'),
-            [
-              'Interviewer: Marcus Bennett (Practice Manager)',
-              'Empathetic Patient & Family Communication (4/4): Walked through de-escalating a distressed parent whose child waited 35 minutes after an emergency walk-in; acknowledged the wait plainly, offered a quiet exam room, gave a 10-minute update cadence, and followed up by phone the next morning.',
-              'She seemed nice and had really good energy throughout our conversation.'
-            ].join('\n'),
-            [
-              'Interviewer: Elena Ortiz (Operations Coordinator)',
-              'Empathetic Patient & Family Communication (3/4): Gave a specific example of translating a confusing insurance co-pay notice into a one-page plain-language summary for a new family and confirming their understanding before discharge.',
-              'Overall felt like a natural fit and would get along with everyone on the front desk.'
-            ].join('\n')
-          ]
-        },
-        {
-          summary: 'Candidate: Jordan Alvarez — Clinic Operations & Family Care Coordinator (Fictional)',
-          description: [
-            'Fictional demo candidate for Codegeist 2026 Interview Loop Kit.',
-            `Confluence JD Page ID: ${jdPage.id}`,
-            `Role: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)`,
-            'Stage: Debrief — 3 interviewer feedback comments recorded (demonstrates calibration split 2/4 vs 4/4, vague-feedback flags, and evidence-backed strengths/concerns).'
-          ].join('\n'),
-          comments: [
-            [
-              'Interviewer: Dr. Hannah Sato (Clinical Lead)',
-              'Safety, Hygiene & Protocol Adherence (2/4): When asked about handling an infection-control checklist during a double-booked morning, admitted skipping the mid-day wipe-down log twice and could not explain how the clinic escalated a HIPAA fax mix-up.',
-              'Came across as a bit quiet during the protocol probing.'
-            ].join('\n'),
-            [
-              'Interviewer: Marcus Bennett (Practice Manager)',
-              'Safety, Hygiene & Protocol Adherence (4/4): Warm personality and positive energy; I have a strong gut feeling they will pick up our checklists quickly.',
-              'Scheduling, Documentation & Detail Accuracy (3/4): Detailed rebuilding a 3-provider appointment template in the EHR after double-bookings spiked 15%, adding buffer blocks for vaccine visits and cutting wait-time complaints in half over 4 weeks.'
-            ].join('\n'),
-            [
-              'Interviewer: Elena Ortiz (Operations Coordinator)',
-              'Team Handoffs, Reliability & Coaching (3/4): Described stepping in with 30 minutes notice when a coworker called out sick, triaging 22 morning check-ins, and logging every pending callback in the shared handover sheet before leaving.',
-              'Empathetic Patient & Family Communication: Really nice person and great smile, just clicked with me right away.'
-            ].join('\n')
-          ]
+        if (targetSpace) {
+          const existingPages = await listConfluencePages(50);
+          const existingJd = existingPages.find((p) => p.title === DEMO_DATASET.confluencePage.title);
+          if (existingJd) {
+            jdPage = await getConfluencePageById(existingJd.id);
+          } else {
+            jdPage = await createConfluencePage({
+              spaceId: targetSpace.id,
+              title: DEMO_DATASET.confluencePage.title,
+              htmlBody: DEMO_DATASET.confluencePage.htmlBody
+            });
+            jdCreated = true;
+          }
         }
-      ];
+      } catch (err) {
+        confluenceWarning = `Confluence JD skipped (${err.message}); using Jira descriptions instead.`;
+      }
+
+      // 2. Resolve non-subtask Jira issue type for this project
+      const issueTypes = await getProjectIssueTypes(projectKey);
+      const taskType =
+        issueTypes.find((t) => !t.subtask && /task|story|candidate/i.test(t.name)) ||
+        issueTypes.find((t) => !t.subtask) ||
+        issueTypes[0];
+      if (!taskType) {
+        return { ok: false, error: `No standard issue type found in project ${projectKey}.` };
+      }
+
+      // 3. Find existing demo candidates in this project (idempotent by summary)
+      const existingDemoIssues = await searchJiraIssues(
+        `project = "${projectKey}" AND labels = "interview-loop-demo"`,
+        { maxResults: 25 }
+      );
 
       const seededCandidates = [];
-      for (const spec of candidatesSpec) {
-        let issueRecord = existingIssues.find((i) => i.summary === spec.summary);
+      let createdCount = 0;
+      let reusedCount = 0;
+
+      for (const spec of DEMO_DATASET.candidates) {
+        let issueRecord = existingDemoIssues.find((i) => i.summary === spec.summary);
         let created = false;
+
         if (!issueRecord) {
+          const descriptionText = jdPage
+            ? spec.descriptionTemplate(jdPage.id)
+            : `${spec.descriptionTemplate('inline-jira')}\n\n${DEMO_DATASET.confluencePage.title}\nClinic Operations & Family Care Coordinator: patient check-in, EHR scheduling accuracy, anxious parent de-escalation, strict hygiene & HIPAA checklists, shift handoffs.`;
+
           const createdIssue = await createJiraIssue({
-            projectKey: targetProject.key,
+            projectKey,
             issueTypeId: taskType.id,
             summary: spec.summary,
-            descriptionText: spec.description,
-            labels: ['interview-loop-demo', 'fictional-candidate']
+            descriptionText,
+            labels: spec.labels
           });
           issueRecord = { id: createdIssue.id, key: createdIssue.key, summary: spec.summary };
           created = true;
+          createdCount += 1;
+
           for (const commentText of spec.comments) {
             await addJiraIssueComment(issueRecord.key, commentText);
           }
+        } else {
+          reusedCount += 1;
         }
+
+        // Ensure kit & draft memo exist without erasing any existing human approval
+        const existingKit = await loadInterviewKit(issueRecord.key);
+        if (!existingKit) {
+          await executeBuildInterviewKit({
+            issueKey: issueRecord.key,
+            confluencePageId: jdPage ? jdPage.id : ''
+          });
+        }
+        const existingMemo = await loadDecisionMemo(issueRecord.key);
+        if (!existingMemo) {
+          await executeAnalyzeCandidateFeedback({
+            issueKey: issueRecord.key,
+            postDraftComment: false
+          });
+        }
+
         seededCandidates.push({
           key: issueRecord.key,
           summary: issueRecord.summary,
-          created,
-          commentCount: spec.comments.length
+          created
         });
       }
 
-      return jsonResponse(200, {
+      return {
         ok: true,
-        confluence: {
-          spaceKey: targetSpace.key,
-          spaceId: targetSpace.id,
-          pageId: jdPage.id,
-          pageTitle: jdPage.title,
-          created: jdCreated
-        },
-        jira: {
-          projectKey: targetProject.key,
-          projectName: targetProject.name,
-          candidates: seededCandidates
-        }
-      });
+        projectKey,
+        createdCount,
+        reusedCount,
+        confluenceWarning,
+        confluence: jdPage
+          ? {
+              pageId: jdPage.id,
+              title: jdPage.title,
+              webUrlPath: jdPage.webUrlPath,
+              created: jdCreated
+            }
+          : null,
+        candidates: seededCandidates
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  }
+};
+
+// ============================================================================
+// 4. Confluence Content Action Resolver (`confluence:contentAction` — JD -> Jira Loop)
+// ============================================================================
+
+export const confluenceActionResolvers = {
+  async getConfluenceActionState({ context }) {
+    const contentId = context?.extension?.content?.id || context?.extension?.contentId || '';
+    if (!contentId) {
+      return { ok: false, error: 'Could not determine Confluence page ID from context.' };
     }
 
-    if (op === 'verify-actions') {
-      const issueKeys = Array.isArray(body.issueKeys) ? body.issueKeys : [];
-      const confluencePageId = body.confluencePageId || '';
-      const postDraftComment = Boolean(body.postDraftComment);
-      const results = [];
+    try {
+      const [page, projects] = await Promise.all([
+        getConfluencePageById(contentId),
+        listJiraProjects()
+      ]);
 
-      for (const issueKey of issueKeys) {
-        const kitRes = await buildInterviewKitAction({ issueKey, confluencePageId }, { accountId: 'demo-verification' });
-        const memoRes = await analyzeCandidateFeedbackAction({ issueKey, postDraftComment }, { accountId: 'demo-verification' });
-        const getRes = await getInterviewKitAction({ issueKey });
-        results.push({
-          issueKey,
-          buildKit: {
-            success: kitRes.success,
-            roleTitle: kitRes.roleTitle,
-            workplaceSetting: kitRes.workplaceSetting,
-            source: kitRes.source,
-            competencies: kitRes.competencies?.map((c) => c.name),
-            doNotAskCount: kitRes.doNotAskCount
-          },
-          analyzeFeedback: {
-            success: memoRes.success,
-            status: memoRes.status,
-            autoDecisionBlocked: memoRes.autoDecisionBlocked,
-            evidenceReadiness: memoRes.evidenceReadiness,
-            summary: memoRes.summary,
-            vagueFlagCount: memoRes.vagueJudgementFlags?.length || 0,
-            vagueFlags: memoRes.vagueJudgementFlags?.map((f) => `${f.interviewer}: "${f.phrase}"`),
-            missingScores: memoRes.missingScores?.map((m) => m.competencyName),
-            calibrationGaps: memoRes.calibrationGaps?.map((g) => `${g.competencyName} (${g.minScore}-${g.maxScore})`),
-            postedCommentId: memoRes.postedCommentId
-          },
-          getKit: {
-            success: getRes.success,
-            hasKit: getRes.hasKit,
-            hasMemo: getRes.hasMemo,
-            memoStatus: getRes.memoStatus
-          }
-        });
+      const cleanedRoleTitle = page.title.replace(/^job\s+description\s*[:—-]\s*/i, '').trim() || page.title;
+      const previewKit = generateInterviewKit({
+        roleTitle: cleanedRoleTitle,
+        jdText: page.bodyStorage,
+        sourceType: 'confluence-page',
+        sourceRef: page.id,
+        sourceTitle: page.title
+      });
+
+      return {
+        ok: true,
+        page: {
+          id: page.id,
+          title: page.title,
+          spaceId: page.spaceId,
+          webUrlPath: page.webUrlPath
+        },
+        projects,
+        preview: {
+          roleTitle: previewKit.roleTitle,
+          workplaceSetting: previewKit.workplaceSetting,
+          competencies: previewKit.competencies.map((c) => ({
+            id: c.id,
+            name: c.name,
+            interviewerRole: c.interviewerRole
+          }))
+        }
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  async createCandidateFromJd({ payload, context }) {
+    const contentId = String(
+      payload?.confluencePageId || context?.extension?.content?.id || context?.extension?.contentId || ''
+    ).trim();
+    const projectKey = String(payload?.projectKey || '').trim();
+    const candidateName = String(payload?.candidateName || '').trim();
+    const roleTitleInput = String(payload?.roleTitle || '').trim();
+    const createSubtasks = Boolean(payload?.createSubtasks);
+
+    if (!contentId) {
+      return { ok: false, error: 'Confluence JD page ID is required.' };
+    }
+    if (!projectKey) {
+      return { ok: false, error: 'Please select a target Jira project.' };
+    }
+    if (!candidateName) {
+      return { ok: false, error: 'Please enter the candidate name.' };
+    }
+
+    try {
+      const [page, issueTypes] = await Promise.all([
+        getConfluencePageById(contentId),
+        getProjectIssueTypes(projectKey)
+      ]);
+
+      const taskType =
+        issueTypes.find((t) => !t.subtask && /task|story|candidate/i.test(t.name)) ||
+        issueTypes.find((t) => !t.subtask) ||
+        issueTypes[0];
+
+      if (!taskType) {
+        return { ok: false, error: `No standard issue type found in Jira project ${projectKey}.` };
       }
 
-      return jsonResponse(200, { ok: true, results });
-    }
+      const resolvedRole =
+        roleTitleInput || page.title.replace(/^job\s+description\s*[:—-]\s*/i, '').trim() || page.title;
+      const summary = `Candidate: ${candidateName} — ${resolvedRole}`.slice(0, 250);
+      const descriptionText = [
+        `Candidate: ${candidateName}`,
+        `Role: ${resolvedRole}`,
+        `Confluence JD Page ID: ${page.id}`,
+        `Confluence JD Title: ${page.title}`,
+        'Created via Interview Loop Kit from Confluence Job Description.'
+      ].join('\n');
 
-    return jsonResponse(400, { ok: false, error: `Unknown op "${op}".` });
-  } catch (error) {
-    console.error('[demo-ops] error:', error);
-    return jsonResponse(500, { ok: false, error: error.message });
+      const created = await createJiraIssue({
+        projectKey,
+        issueTypeId: taskType.id,
+        summary,
+        descriptionText,
+        labels: ['interview-loop-candidate']
+      });
+
+      const built = await executeBuildInterviewKit({
+        issueKey: created.key,
+        confluencePageId: page.id,
+        roleTitle: resolvedRole
+      });
+
+      let subtasksResult = null;
+      if (createSubtasks) {
+        subtasksResult = await executeCreateInterviewerSubtasks({ issueKey: created.key });
+      }
+
+      return {
+        ok: true,
+        issueKey: created.key,
+        summary,
+        roleTitle: built.kit.roleTitle,
+        competencyCount: built.kit.competencies.length,
+        subtasksCreated: subtasksResult?.createdCount || 0
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
   }
+};
+
+// ============================================================================
+// Wire Forge Resolvers
+// ============================================================================
+
+const ResolverClass = typeof Resolver === 'function' ? Resolver : Resolver.default;
+
+function buildResolverHandler(definitions) {
+  const r = new ResolverClass();
+  for (const [name, fn] of Object.entries(definitions)) {
+    r.define(name, fn);
+  }
+  return r.getDefinitions();
 }
+
+export const panelHandler = buildResolverHandler(panelResolvers);
+export const hubHandler = buildResolverHandler(hubResolvers);
+export const confluenceActionHandler = buildResolverHandler(confluenceActionResolvers);

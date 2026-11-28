@@ -5,7 +5,8 @@ import {
   analyzeCandidateFeedbackAction,
   getInterviewKitAction,
   panelResolvers,
-  demoOpsHandler
+  hubResolvers,
+  confluenceActionResolvers
 } from '../src/index.js';
 import {
   setAtlassianClientsForTest,
@@ -18,54 +19,57 @@ import { DEMO_DATASET } from '../scripts/seed-demo.mjs';
  * In-memory mock of Jira REST API v3, Confluence REST API v2, and Forge KVS.
  * Runs 100% offline with zero network egress.
  */
-function createMockAtlassianEnvironment() {
+function createMockAtlassianEnvironment({ includeSubtaskType = true, emptyProject = false } = {}) {
   const kvsStore = new Map();
   const issueProperties = new Map();
+  const issueLinks = [];
   const confluenceSpaces = [{ id: '100', key: 'HR', name: 'Hiring & People Ops', type: 'global' }];
-  const confluencePages = new Map([
-    [
-      '55501',
-      {
-        id: '55501',
-        spaceId: '100',
-        title: DEMO_DATASET.confluencePage.title,
-        body: { storage: { value: DEMO_DATASET.confluencePage.htmlBody } }
-      }
-    ]
-  ]);
+  const confluencePages = new Map();
+
+  if (!emptyProject) {
+    confluencePages.set('55501', {
+      id: '55501',
+      spaceId: '100',
+      title: DEMO_DATASET.confluencePage.title,
+      version: { number: 1 },
+      _links: { webui: '/spaces/HR/pages/55501/JD' },
+      body: { storage: { value: DEMO_DATASET.confluencePage.htmlBody } }
+    });
+  }
+
   const jiraProjects = [{ id: '10000', key: 'HIRE', name: 'Clinic Hiring Loop', projectTypeKey: 'business' }];
-  const jiraIssues = new Map([
-    [
-      'HIRE-1',
-      {
-        id: '20001',
-        key: 'HIRE-1',
-        fields: {
-          summary: DEMO_DATASET.candidates[0].summary,
-          description: textToAdf(DEMO_DATASET.candidates[0].descriptionTemplate('55501')),
-          status: { name: 'Debrief' },
-          project: { key: 'HIRE', name: 'Clinic Hiring Loop' },
-          labels: ['interview-loop-demo']
-        }
+  const jiraIssues = new Map();
+  const jiraComments = new Map();
+
+  if (!emptyProject) {
+    jiraIssues.set('HIRE-1', {
+      id: '20001',
+      key: 'HIRE-1',
+      fields: {
+        summary: DEMO_DATASET.candidates[0].summary,
+        description: textToAdf(DEMO_DATASET.candidates[0].descriptionTemplate('55501')),
+        status: { name: 'Debrief' },
+        project: { key: 'HIRE', name: 'Clinic Hiring Loop' },
+        issuetype: { id: '10001', name: 'Task', subtask: false },
+        labels: ['interview-loop-demo'],
+        subtasks: []
       }
-    ],
-    [
-      'HIRE-2',
-      {
-        id: '20002',
-        key: 'HIRE-2',
-        fields: {
-          summary: DEMO_DATASET.candidates[1].summary,
-          description: textToAdf(DEMO_DATASET.candidates[1].descriptionTemplate('55501')),
-          status: { name: 'Debrief' },
-          project: { key: 'HIRE', name: 'Clinic Hiring Loop' },
-          labels: ['interview-loop-demo']
-        }
+    });
+    jiraIssues.set('HIRE-2', {
+      id: '20002',
+      key: 'HIRE-2',
+      fields: {
+        summary: DEMO_DATASET.candidates[1].summary,
+        description: textToAdf(DEMO_DATASET.candidates[1].descriptionTemplate('55501')),
+        status: { name: 'Debrief' },
+        project: { key: 'HIRE', name: 'Clinic Hiring Loop' },
+        issuetype: { id: '10001', name: 'Task', subtask: false },
+        labels: ['interview-loop-demo'],
+        subtasks: []
       }
-    ]
-  ]);
-  const jiraComments = new Map([
-    [
+    });
+
+    jiraComments.set(
       'HIRE-1',
       DEMO_DATASET.candidates[0].comments.map((txt, idx) => ({
         id: `3000${idx + 1}`,
@@ -73,8 +77,8 @@ function createMockAtlassianEnvironment() {
         created: '2026-11-27T01:00:00.000Z',
         body: textToAdf(txt)
       }))
-    ],
-    [
+    );
+    jiraComments.set(
       'HIRE-2',
       DEMO_DATASET.candidates[1].comments.map((txt, idx) => ({
         id: `4000${idx + 1}`,
@@ -82,8 +86,8 @@ function createMockAtlassianEnvironment() {
         created: '2026-11-27T01:00:00.000Z',
         body: textToAdf(txt)
       }))
-    ]
-  ]);
+    );
+  }
 
   let nextId = 50000;
 
@@ -101,6 +105,13 @@ function createMockAtlassianEnvironment() {
     return String(routeArg?.value ?? routeArg);
   }
 
+  const projectIssueTypes = includeSubtaskType
+    ? [
+        { id: '10001', name: 'Task', subtask: false },
+        { id: '10002', name: 'Sub-task', subtask: true }
+      ]
+    : [{ id: '10001', name: 'Task', subtask: false }];
+
   const mockApi = {
     asApp: () => ({
       requestJira: async (routeArg, opts = {}) => {
@@ -114,14 +125,24 @@ function createMockAtlassianEnvironment() {
         if (method === 'GET' && url.match(/^\/rest\/api\/3\/project\/([^/?]+)$/)) {
           return makeResponse(200, {
             key: 'HIRE',
-            issueTypes: [{ id: '10001', name: 'Task', subtask: false }]
+            issueTypes: projectIssueTypes
           });
         }
         if (method === 'POST' && url.startsWith('/rest/api/3/search/jql')) {
-          return makeResponse(200, { issues: [...jiraIssues.values()] });
+          const allIssues = [...jiraIssues.values()];
+          const jql = body?.jql || '';
+          const filtered = jql.includes('labels = "interview-loop-demo"')
+            ? allIssues.filter((i) => (i.fields.labels || []).includes('interview-loop-demo'))
+            : allIssues;
+          return makeResponse(200, { issues: filtered });
+        }
+        if (method === 'POST' && url === '/rest/api/3/issueLink') {
+          issueLinks.push(body);
+          return makeResponse(201, { ok: true });
         }
         if (method === 'POST' && url === '/rest/api/3/issue') {
-          const newKey = `HIRE-${jiraIssues.size + 1}`;
+          const newKey = `${body.fields.project.key}-${jiraIssues.size + 1}`;
+          const matchedType = projectIssueTypes.find((t) => t.id === body.fields.issuetype?.id) || projectIssueTypes[0];
           const created = {
             id: String(++nextId),
             key: newKey,
@@ -130,11 +151,20 @@ function createMockAtlassianEnvironment() {
               description: body.fields.description,
               status: { name: 'To Do' },
               project: { key: body.fields.project.key, name: 'Clinic Hiring Loop' },
-              labels: body.fields.labels || []
+              issuetype: matchedType,
+              labels: body.fields.labels || [],
+              subtasks: []
             }
           };
           jiraIssues.set(newKey, created);
           jiraComments.set(newKey, []);
+          if (body.fields.parent?.key && jiraIssues.has(body.fields.parent.key)) {
+            jiraIssues.get(body.fields.parent.key).fields.subtasks.push({
+              id: created.id,
+              key: created.key,
+              fields: { summary: created.fields.summary, status: created.fields.status }
+            });
+          }
           return makeResponse(201, { id: created.id, key: created.key });
         }
 
@@ -196,12 +226,27 @@ function createMockAtlassianEnvironment() {
             id,
             spaceId: body.spaceId,
             title: body.title,
+            version: { number: 1 },
+            _links: { webui: `/spaces/HR/pages/${id}` },
             body: { storage: { value: body.body.value } }
           };
           confluencePages.set(id, page);
           return makeResponse(201, page);
         }
         const pageById = url.match(/^\/wiki\/api\/v2\/pages\/(\d+)/);
+        if (pageById && method === 'PUT') {
+          const existing = confluencePages.get(pageById[1]);
+          if (!existing) return makeResponse(404, { error: 'Page not found' });
+          const updated = {
+            ...existing,
+            title: body.title,
+            spaceId: body.spaceId,
+            version: { number: body.version.number },
+            body: { storage: { value: body.body.value } }
+          };
+          confluencePages.set(pageById[1], updated);
+          return makeResponse(200, updated);
+        }
         if (pageById && method === 'GET') {
           const page = confluencePages.get(pageById[1]);
           if (!page) return makeResponse(404, { error: 'Page not found' });
@@ -223,7 +268,7 @@ function createMockAtlassianEnvironment() {
     }
   };
 
-  return { mockApi, mockKvs, kvsStore, issueProperties, jiraComments };
+  return { mockApi, mockKvs, kvsStore, issueProperties, jiraIssues, jiraComments, issueLinks, confluencePages };
 }
 
 test('Rovo/MCP build-interview-kit action reads Confluence JD and stores kit in KVS + Jira property', async () => {
@@ -261,9 +306,9 @@ test('Rovo/MCP analyze-candidate-feedback action groups evidence, flags vague ph
     assert.equal(memoRes.status, 'DRAFT_PENDING_HUMAN_APPROVAL');
     assert.equal(memoRes.autoDecisionBlocked, true);
     assert.equal(memoRes.evidenceReadiness, 'NEEDS_MORE_EVIDENCE');
-    assert.ok(memoRes.vagueJudgementFlags.length >= 2, 'Must flag "seemed nice/good energy" and "natural fit/get along"');
-    assert.equal(memoRes.missingScores.length, 1, 'Scheduling & Documentation competency has no score on HIRE-1');
-    assert.ok(memoRes.postedCommentId, 'Draft memo comment should be posted when postDraftComment=true');
+    assert.ok(memoRes.vagueJudgementFlags.length >= 2);
+    assert.equal(memoRes.missingScores.length, 1);
+    assert.ok(memoRes.postedCommentId);
     assert.equal(env.jiraComments.get('HIRE-1').length, 4);
 
     // Re-running analysis must ignore our own DRAFT comment
@@ -301,7 +346,6 @@ test('Jira Issue Panel resolvers support full human-in-the-loop workflow (state,
     assert.equal(analyzed.ok, true);
     assert.equal(analyzed.memo.missingScores.length, 1);
 
-    // Submit missing competency score via structured feedback panel form
     const missingComp = analyzed.memo.missingScores[0].competencyName;
     const submitted = await panelResolvers.submitStructuredFeedback({
       payload: {
@@ -316,14 +360,12 @@ test('Jira Issue Panel resolvers support full human-in-the-loop workflow (state,
     assert.equal(submitted.memo.missingScores.length, 0);
     assert.equal(submitted.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
 
-    // Reject too-short rationale
     const badApproval = await panelResolvers.recordHumanApproval({
       payload: { decision: 'PROCEED_TO_OFFER', rationale: 'ok' },
       context: ctx
     });
     assert.equal(badApproval.ok, false);
 
-    // Record valid human approval
     const approved = await panelResolvers.recordHumanApproval({
       payload: {
         decision: 'PROCEED_TO_OFFER',
@@ -335,7 +377,6 @@ test('Jira Issue Panel resolvers support full human-in-the-loop workflow (state,
     assert.equal(approved.ok, true);
     assert.equal(approved.approval.reviewerAccountId, 'acct-hiring-mgr');
 
-    // Verify get-interview-kit action reflects human-reviewed status
     const fetched = await getInterviewKitAction({ issueKey: 'HIRE-1' });
     assert.equal(fetched.success, true);
     assert.equal(fetched.memoStatus, 'HUMAN_REVIEWED_PROCEED_TO_OFFER');
@@ -344,13 +385,162 @@ test('Jira Issue Panel resolvers support full human-in-the-loop workflow (state,
   }
 });
 
-test('demoOpsHandler returns 403 by default unless ENABLE_DEMO_TRIGGER=true', async () => {
-  const prev = process.env.ENABLE_DEMO_TRIGGER;
-  delete process.env.ENABLE_DEMO_TRIGGER;
+test('Improvement 3: Hiring Loop Hub 1-click sample seeding is idempotent and aggregates 3 candidates accurately', async () => {
+  const env = createMockAtlassianEnvironment({ emptyProject: true });
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const hubCtx = { accountId: 'acct-judge', extension: { project: { key: 'HIRE' } } };
   try {
-    const res = await demoOpsHandler({ body: JSON.stringify({ op: 'status' }) });
-    assert.equal(res.statusCode, 403);
+    // 1. Empty hub initially
+    const initialHub = await hubResolvers.getProjectHubState({ payload: {}, context: hubCtx });
+    assert.equal(initialHub.ok, true);
+    assert.equal(initialHub.kpis.totalCandidates, 0);
+
+    // 2. 1-click load sample loop (creates 1 Confluence JD + 3 fictional candidates)
+    const seeded1 = await hubResolvers.loadSampleHiringLoop({ payload: {}, context: hubCtx });
+    assert.equal(seeded1.ok, true);
+    assert.equal(seeded1.createdCount, 3);
+    assert.equal(seeded1.reusedCount, 0);
+    assert.equal(seeded1.confluence.created, true);
+
+    // 3. Re-running is 100% idempotent (0 duplicates)
+    const seeded2 = await hubResolvers.loadSampleHiringLoop({ payload: {}, context: hubCtx });
+    assert.equal(seeded2.ok, true);
+    assert.equal(seeded2.createdCount, 0);
+    assert.equal(seeded2.reusedCount, 3);
+    assert.equal(seeded2.confluence.created, false);
+
+    // 4. Hub aggregates KPIs: 3 candidates, 3 kits, 1 calibration split (Jordan), 1 high bias risk (Sam)
+    const hubState = await hubResolvers.getProjectHubState({ payload: {}, context: hubCtx });
+    assert.equal(hubState.ok, true);
+    assert.equal(hubState.kpis.totalCandidates, 3);
+    assert.equal(hubState.kpis.kitsReady, 3);
+    assert.equal(hubState.kpis.calibrationGapCandidates, 1);
+    assert.equal(hubState.kpis.biasRiskCandidates, 1);
+    assert.equal(hubState.kpis.humanApprovedCount, 0);
   } finally {
-    if (prev !== undefined) process.env.ENABLE_DEMO_TRIGGER = prev;
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 2B: createInterviewerSubtasks creates 4 sub-tasks idempotently and excludes them from Project Hub', async () => {
+  const env = createMockAtlassianEnvironment({ includeSubtaskType: true });
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const panelCtx = { accountId: 'acct-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  const hubCtx = { accountId: 'acct-mgr', extension: { project: { key: 'HIRE' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: panelCtx });
+
+    const first = await panelResolvers.createInterviewerSubtasks({ context: panelCtx });
+    assert.equal(first.ok, true);
+    assert.equal(first.createdCount, 4);
+    assert.equal(first.skippedCount, 0);
+    assert.equal(first.subtasks.length, 4);
+    assert.ok(first.subtasks.every((s) => s.mode === 'subtask'));
+
+    // Re-click creates 0 duplicates
+    const second = await panelResolvers.createInterviewerSubtasks({ context: panelCtx });
+    assert.equal(second.ok, true);
+    assert.equal(second.createdCount, 0);
+    assert.equal(second.skippedCount, 4);
+
+    // Project Hub must still show 2 candidates (not 6!)
+    const hub = await hubResolvers.getProjectHubState({ payload: {}, context: hubCtx });
+    assert.equal(hub.kpis.totalCandidates, 2);
+    const hire1Row = hub.candidates.find((c) => c.key === 'HIRE-1');
+    assert.equal(hire1Row.subtaskCount, 4);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 2B fallback: createInterviewerSubtasks falls back to linked Task when project lacks Sub-task type', async () => {
+  const env = createMockAtlassianEnvironment({ includeSubtaskType: false });
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const panelCtx = { accountId: 'acct-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: panelCtx });
+
+    const res = await panelResolvers.createInterviewerSubtasks({ context: panelCtx });
+    assert.equal(res.ok, true);
+    assert.equal(res.createdCount, 4);
+    assert.ok(res.subtasks.every((s) => s.mode === 'linked-task'));
+    assert.equal(env.issueLinks.length, 4);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 2C: publishing Interview Kit & Decision Brief to Confluence creates then updates idempotently without polluting feedback', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const panelCtx = { accountId: 'acct-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: panelCtx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: panelCtx });
+
+    // Publish Interview Kit -> creates v1
+    const kitPub1 = await panelResolvers.publishKitToConfluence({ payload: { spaceId: '100' }, context: panelCtx });
+    assert.equal(kitPub1.ok, true);
+    assert.equal(kitPub1.created, true);
+    assert.equal(kitPub1.page.versionNumber, 1);
+
+    // Re-publish Interview Kit -> updates same page to v2
+    const kitPub2 = await panelResolvers.publishKitToConfluence({ payload: { spaceId: '100' }, context: panelCtx });
+    assert.equal(kitPub2.ok, true);
+    assert.equal(kitPub2.updated, true);
+    assert.equal(kitPub2.page.pageId, kitPub1.page.pageId);
+    assert.equal(kitPub2.page.versionNumber, 2);
+
+    // Record Human Approval then publish Decision Brief
+    await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        reviewerName: 'Marcus Bennett',
+        rationale: 'Verified safety and empathetic parent communication across multiple concrete examples.'
+      },
+      context: panelCtx
+    });
+    const briefPub = await panelResolvers.publishDecisionBriefToConfluence({
+      payload: { spaceId: '100' },
+      context: panelCtx
+    });
+    assert.equal(briefPub.ok, true);
+    assert.equal(briefPub.created, true);
+    assert.equal(briefPub.page.approvalStatus, 'PROCEED_TO_OFFER');
+
+    // Re-analyzing feedback must ignore the Confluence-publish link comments
+    const memo2 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: panelCtx });
+    assert.equal(memo2.memo.feedbackCommentCount, memo1.memo.feedbackCommentCount);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('Improvement 2A: Confluence contentAction creates Jira candidate issue, builds kit, and optionally assigns sub-tasks', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const confCtx = { accountId: 'acct-hr', extension: { content: { id: '55501' } } };
+  try {
+    const state = await confluenceActionResolvers.getConfluenceActionState({ context: confCtx });
+    assert.equal(state.ok, true);
+    assert.equal(state.page.id, '55501');
+    assert.equal(state.projects.length, 1);
+    assert.equal(state.preview.competencies.length, 4);
+
+    const created = await confluenceActionResolvers.createCandidateFromJd({
+      payload: {
+        projectKey: 'HIRE',
+        candidateName: 'Alex Kim',
+        createSubtasks: true
+      },
+      context: confCtx
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.issueKey, 'HIRE-3');
+    assert.equal(created.competencyCount, 4);
+    assert.equal(created.subtasksCreated, 4);
+    assert.ok(env.kvsStore.has('kit:HIRE-3'));
+  } finally {
+    resetAtlassianClients();
   }
 });

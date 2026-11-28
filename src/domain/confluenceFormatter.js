@@ -1,0 +1,237 @@
+/**
+ * Pure formatters for Confluence Storage Format (XHTML) publishing and Jira Interviewer Sub-tasks.
+ * Runs 100% locally inside Atlassian Forge with zero external egress.
+ */
+
+export function escapeXml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Render a structured Interview Kit as valid Confluence Storage Format XHTML.
+ */
+export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateName = '' }) {
+  const safeRole = escapeXml(kit?.roleTitle || 'Hiring Role');
+  const safeSetting = escapeXml(kit?.workplaceSetting || 'Business Team');
+  const safeIssue = escapeXml(issueKey || kit?.issueKey || 'Jira Issue');
+  const safeCandidate = escapeXml(candidateName || safeIssue);
+  const sourceLabel = kit?.source?.type === 'confluence-page'
+    ? `Confluence Page "${escapeXml(kit.source.title)}" (ID ${escapeXml(kit.source.ref)})`
+    : `Jira Issue ${escapeXml(kit?.source?.ref || safeIssue)}`;
+
+  const highlightsHtml = Array.isArray(kit?.roleHighlights) && kit.roleHighlights.length > 0
+    ? `<h2>Role Highlights Extracted From JD</h2><ul>${kit.roleHighlights
+        .map((h) => `<li>${escapeXml(h)}</li>`)
+        .join('')}</ul>`
+    : '';
+
+  const competenciesHtml = (kit?.competencies || [])
+    .map((comp) => {
+      const questionsHtml = (comp.questions || [])
+        .map((q, idx) => {
+          const followUps = (q.followUps || [])
+            .map((fu) => `<li><em>Follow-up:</em> ${escapeXml(fu)}</li>`)
+            .join('');
+          return [
+            `<p><strong>Q${idx + 1}: ${escapeXml(q.prompt)}</strong></p>`,
+            followUps ? `<ul>${followUps}</ul>` : '',
+            `<p><em>Look for:</em> ${escapeXml(q.lookFor)}</p>`
+          ].join('');
+        })
+        .join('');
+
+      const rubricRows = [1, 2, 3, 4]
+        .map(
+          (lvl) =>
+            `<tr><td><strong>${lvl} / 4</strong></td><td>${escapeXml(comp.rubric?.[lvl] || '')}</td></tr>`
+        )
+        .join('');
+
+      return [
+        `<h3>${escapeXml(comp.order)}. ${escapeXml(comp.name)}</h3>`,
+        `<p><strong>Suggested Interviewer Owner:</strong> ${escapeXml(comp.interviewerRole)}</p>`,
+        `<p>${escapeXml(comp.summary)}</p>`,
+        '<h4>Behavioural Questions (STAR)</h4>',
+        questionsHtml,
+        '<h4>1–4 Anchored Scoring Rubric</h4>',
+        `<table><thead><tr><th>Score</th><th>Observable Behavioural Anchor</th></tr></thead><tbody>${rubricRows}</tbody></table>`
+      ].join('');
+    })
+    .join('');
+
+  const doNotAskRows = (kit?.doNotAsk || [])
+    .map(
+      (item) =>
+        `<tr><td><strong>${escapeXml(item.category)}</strong></td><td>${escapeXml(item.avoid)}</td><td>${escapeXml(item.askInstead)}</td></tr>`
+    )
+    .join('');
+
+  return [
+    '<ac:structured-macro ac:name="info"><ac:rich-text-body>',
+    `<p><strong>Interview Loop Kit — Shared Interviewer Guide</strong></p>`,
+    `<p><strong>Candidate / Issue:</strong> ${safeCandidate} (${safeIssue}) | <strong>Role:</strong> ${safeRole} | <strong>Setting:</strong> ${safeSetting}</p>`,
+    `<p><strong>Source JD:</strong> ${sourceLabel} | <strong>Generated:</strong> ${escapeXml(kit?.generatedAt || new Date().toISOString())}</p>`,
+    '<p><em>Data Residency: Stored strictly inside Atlassian. Remember to record observable behavioural evidence (Situation, Action, Outcome) and a 1–4 rubric score as a comment on the Jira candidate issue.</em></p>',
+    '</ac:rich-text-body></ac:structured-macro>',
+    highlightsHtml,
+    '<h2>Competency Interview Guide</h2>',
+    competenciesHtml,
+    '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
+    '<h3>Do Not Ask — Protected Characteristics Guardrail</h3>',
+    '<p>Keep every interview focused strictly on job-relevant competencies and published schedule requirements.</p>',
+    `<table><thead><tr><th>Protected Area</th><th>Do NOT Ask</th><th>Ask This Instead</th></tr></thead><tbody>${doNotAskRows}</tbody></table>`,
+    '</ac:rich-text-body></ac:structured-macro>'
+  ].join('\n');
+}
+
+/**
+ * Render an evidence-based Hiring Decision Brief (Draft or Human Approved)
+ * as valid Confluence Storage Format XHTML for HR audit archiving.
+ */
+export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, issueKey = '' }) {
+  const safeIssue = escapeXml(issueKey || memo?.issueKey || 'Jira Issue');
+  const safeCandidate = escapeXml(memo?.candidateName || safeIssue);
+  const safeRole = escapeXml(memo?.roleTitle || kit?.roleTitle || 'Hiring Role');
+
+  const bannerHtml = approval
+    ? [
+        '<ac:structured-macro ac:name="tip"><ac:rich-text-body>',
+        `<p><strong>HUMAN DECISION RECORDED: ${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong></p>`,
+        `<p><strong>Approving Manager:</strong> ${escapeXml(approval.reviewerName)} (Account ID: ${escapeXml(approval.reviewerAccountId)})</p>`,
+        `<p><strong>Approved At (UTC):</strong> ${escapeXml(approval.approvedAt)}</p>`,
+        `<p><strong>Evidence-Based Human Rationale:</strong> ${escapeXml(approval.rationale)}</p>`,
+        '</ac:rich-text-body></ac:structured-macro>'
+      ].join('')
+    : [
+        '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
+        '<p><strong>DRAFT DECISION BRIEF — HUMAN APPROVAL REQUIRED (Auto-Decision Disabled)</strong></p>',
+        '<p>Interview Loop Kit never makes automated hiring decisions. Review all evidence gaps below and record an explicit human decision in the Jira Issue Panel.</p>',
+        '</ac:rich-text-body></ac:structured-macro>'
+      ].join('');
+
+  const evidenceRows = (memo?.evidenceTable || [])
+    .map((row) => {
+      const scoreCell = row.scores?.length
+        ? `<strong>Avg ${escapeXml(row.averageScore)}/4</strong><br/>${row.scores
+            .map((s) => `${escapeXml(s.interviewer)}: ${escapeXml(s.score)}/4`)
+            .join('<br/>')}`
+        : '<em>Missing Score</em>';
+      const evidenceCell = row.observableEvidence?.length
+        ? `<ul>${row.observableEvidence
+            .map((ev) => `<li><strong>${escapeXml(ev.interviewer)}:</strong> ${escapeXml(ev.quote)}</li>`)
+            .join('')}</ul>`
+        : '<em>No observable behavioural evidence recorded yet.</em>';
+      return `<tr><td><strong>${escapeXml(row.competencyName)}</strong><br/><em>Owner: ${escapeXml(row.interviewerRole)}</em></td><td>${escapeXml(row.status)}</td><td>${scoreCell}</td><td>${evidenceCell}</td></tr>`;
+    })
+    .join('');
+
+  const strengthsHtml = memo?.strengths?.length
+    ? `<ul>${memo.strengths.map((s) => `<li>${escapeXml(s)}</li>`).join('')}</ul>`
+    : '<p><em>No competency currently meets bar (&gt;= 3/4) with verified observable evidence.</em></p>';
+
+  const concernsHtml = memo?.concernsAndGaps?.length
+    ? `<ul>${memo.concernsAndGaps.map((c) => `<li>${escapeXml(c)}</li>`).join('')}</ul>`
+    : '<p><em>No major competency gaps flagged.</em></p>';
+
+  const biasHtml = memo?.biasRiskFlags?.length
+    ? [
+        '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
+        '<h3>High Severity: Protected-Characteristic Bias Risk Flags</h3>',
+        `<ul>${memo.biasRiskFlags
+          .map(
+            (b) =>
+              `<li><strong>[${escapeXml(b.category)}] ${escapeXml(b.interviewer)}:</strong> &quot;${escapeXml(b.excerpt)}&quot; — ${escapeXml(b.guidance)}</li>`
+          )
+          .join('')}</ul>`,
+        '</ac:rich-text-body></ac:structured-macro>'
+      ].join('')
+    : '';
+
+  const vagueHtml = memo?.vagueJudgementFlags?.length
+    ? `<table><thead><tr><th>Interviewer</th><th>Flagged Pattern</th><th>Excerpt</th><th>Coaching Prompt</th></tr></thead><tbody>${memo.vagueJudgementFlags
+        .map(
+          (f) =>
+            `<tr><td>${escapeXml(f.interviewer)}</td><td>${escapeXml(f.phrase)}</td><td>&quot;${escapeXml(f.excerpt)}&quot;</td><td>${escapeXml(f.coachingPrompt)}</td></tr>`
+        )
+        .join('')}</tbody></table>`
+    : '<p><em>No unsupported subjective impressions flagged.</em></p>';
+
+  const followUpsHtml = memo?.recommendedFollowUpQuestions?.length
+    ? `<h2>Recommended Follow-Up Questions</h2><ul>${memo.recommendedFollowUpQuestions
+        .map(
+          (q) =>
+            `<li><strong>${escapeXml(q.competencyName)} (${escapeXml(q.reason)}):</strong> ${escapeXml(q.question)}</li>`
+        )
+        .join('')}</ul>`
+    : '';
+
+  return [
+    bannerHtml,
+    '<h2>Candidate &amp; Loop Summary</h2>',
+    `<table><tbody>`,
+    `<tr><th>Candidate</th><td>${safeCandidate}</td><th>Jira Issue</th><td>${safeIssue}</td></tr>`,
+    `<tr><th>Role</th><td>${safeRole}</td><th>Evidence Readiness</th><td>${escapeXml(memo?.evidenceReadiness || 'UNKNOWN')}</td></tr>`,
+    `<tr><th>Comments Analyzed</th><td>${escapeXml(memo?.feedbackCommentCount ?? 0)}</td><th>Interviewers</th><td>${escapeXml(memo?.interviewerCount ?? 0)}</td></tr>`,
+    `<tr><th>Summary</th><td colspan="3">${escapeXml(memo?.summaryBanner || '')}</td></tr>`,
+    '</tbody></table>',
+    biasHtml,
+    '<h2>Competency Evidence Matrix</h2>',
+    `<table><thead><tr><th>Competency</th><th>Status</th><th>Scores (1–4)</th><th>Observable Behavioural Evidence</th></tr></thead><tbody>${evidenceRows}</tbody></table>`,
+    '<h2>Evidence-Backed Strengths</h2>',
+    strengthsHtml,
+    '<h2>Concerns, Gaps &amp; Calibration Flags</h2>',
+    concernsHtml,
+    '<h2>Flagged Vague Judgements Without Observable Evidence</h2>',
+    vagueHtml,
+    followUpsHtml,
+    '<hr/>',
+    `<p><em>Published by Interview Loop Kit inside Atlassian Forge (${escapeXml(new Date().toISOString())}). Zero external data egress. Human hiring manager accountability applies to all decisions.</em></p>`
+  ].join('\n');
+}
+
+/**
+ * Build a clear, actionable Jira Sub-task description for a single competency interviewer.
+ */
+export function buildSubtaskDescription({ kit, competency, parentIssueKey, candidateName = '' }) {
+  const lines = [
+    `[INTERVIEWER ASSIGNMENT — ${competency.name}]`,
+    `Parent Candidate Issue: ${parentIssueKey}`,
+    candidateName ? `Candidate: ${candidateName}` : null,
+    `Role: ${kit?.roleTitle || 'Hiring Role'}`,
+    `Suggested Interviewer Role: ${competency.interviewerRole}`,
+    '',
+    `Competency Focus: ${competency.summary}`,
+    '',
+    '1. STAR Behavioural Questions to Ask:'
+  ].filter((l) => l !== null);
+
+  (competency.questions || []).forEach((q, idx) => {
+    lines.push(`Q${idx + 1}: ${q.prompt}`);
+    for (const fu of q.followUps || []) {
+      lines.push(`  - Follow-up: ${fu}`);
+    }
+    lines.push(`  - Look for: ${q.lookFor}`);
+  });
+
+  lines.push('', '2. 1-4 Anchored Scoring Rubric:');
+  for (const lvl of [1, 2, 3, 4]) {
+    lines.push(`  ${lvl}/4: ${competency.rubric?.[lvl] || ''}`);
+  }
+
+  lines.push(
+    '',
+    '3. Do-Not-Ask Reminder:',
+    'Avoid questions about age, family/marital status, pregnancy, health/disability, religion, national origin, or personal finances. Ask only job-relevant and published-schedule questions.',
+    '',
+    `4. How to Submit Feedback (post as a comment on ${parentIssueKey}):`,
+    `Interviewer: <Your Name> (${competency.interviewerRole})`,
+    `${competency.name} (<1-4>/4): <Describe the specific situation, action taken, and measurable outcome the candidate shared.>`
+  );
+
+  return lines.join('\n');
+}

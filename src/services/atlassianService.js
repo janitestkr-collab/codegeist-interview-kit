@@ -72,7 +72,7 @@ export function textToAdf(text) {
  */
 export async function getJiraIssue(issueKey) {
   const res = await activeApi.asApp().requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels`,
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels,subtasks`,
     { headers: { Accept: 'application/json' } }
   );
   if (!res.ok) {
@@ -88,7 +88,15 @@ export async function getJiraIssue(issueKey) {
     status: data.fields?.status?.name || 'Unknown',
     projectKey: data.fields?.project?.key || '',
     projectName: data.fields?.project?.name || '',
-    labels: data.fields?.labels || []
+    issueTypeName: data.fields?.issuetype?.name || 'Task',
+    isSubtask: Boolean(data.fields?.issuetype?.subtask),
+    labels: data.fields?.labels || [],
+    subtasks: (data.fields?.subtasks || []).map((st) => ({
+      id: st.id,
+      key: st.key,
+      summary: st.fields?.summary || '',
+      status: st.fields?.status?.name || 'To Do'
+    }))
   };
 }
 
@@ -200,7 +208,18 @@ export async function saveInterviewKit(issueKey, kit) {
 export async function loadInterviewKit(issueKey) {
   const fromKvs = await activeKvs.get(`kit:${issueKey}`);
   if (fromKvs) return fromKvs;
-  return await getJiraIssueProperty(issueKey, ISSUE_PROP_KIT);
+  const fromProp = await getJiraIssueProperty(issueKey, ISSUE_PROP_KIT);
+  // Jira issue property mirror stores a compact summary (<32KB cap).
+  // Only return it when it contains complete questions/rubric/doNotAsk fields so UI never crashes on KVS miss.
+  if (
+    fromProp &&
+    Array.isArray(fromProp.competencies) &&
+    fromProp.competencies.every((c) => Array.isArray(c.questions) && c.rubric) &&
+    Array.isArray(fromProp.doNotAsk)
+  ) {
+    return fromProp;
+  }
+  return null;
 }
 
 export async function saveDecisionMemo(issueKey, memo) {
@@ -236,6 +255,34 @@ export async function loadHumanApproval(issueKey) {
   return await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
 }
 
+export async function saveSubtaskAssignments(issueKey, records) {
+  await activeKvs.set(`subtasks:${issueKey}`, records);
+  return records;
+}
+
+export async function loadSubtaskAssignments(issueKey) {
+  const fromKvs = await activeKvs.get(`subtasks:${issueKey}`);
+  return Array.isArray(fromKvs) ? fromKvs : [];
+}
+
+export async function savePublishedPages(issueKey, published) {
+  await activeKvs.set(`published:${issueKey}`, published);
+  return published;
+}
+
+export async function loadPublishedPages(issueKey) {
+  const fromKvs = await activeKvs.get(`published:${issueKey}`);
+  return fromKvs && typeof fromKvs === 'object' ? fromKvs : {};
+}
+
+function buildConfluenceWebPath(page) {
+  const webui = page?._links?.webui;
+  if (webui) {
+    return webui.startsWith('/wiki') ? webui : `/wiki${webui.startsWith('/') ? webui : `/${webui}`}`;
+  }
+  return `/wiki/pages/viewpage.action?pageId=${page?.id || ''}`;
+}
+
 /**
  * Fetch a Confluence page by ID (REST API v2 with storage body).
  */
@@ -253,6 +300,8 @@ export async function getConfluencePageById(pageId) {
     id: String(page.id),
     title: page.title || `Page ${pageId}`,
     spaceId: page.spaceId ? String(page.spaceId) : '',
+    versionNumber: Number(page.version?.number || 1),
+    webUrlPath: buildConfluenceWebPath(page),
     bodyStorage: page.body?.storage?.value || ''
   };
 }
@@ -334,8 +383,94 @@ export async function createConfluencePage({ spaceId, title, htmlBody }) {
   return {
     id: String(page.id),
     title: page.title,
-    spaceId: String(page.spaceId)
+    spaceId: String(page.spaceId),
+    versionNumber: Number(page.version?.number || 1),
+    webUrlPath: buildConfluenceWebPath(page)
   };
+}
+
+export async function updateConfluencePage({ pageId, spaceId, title, htmlBody, versionNumber, versionMessage = '' }) {
+  const res = await activeApi.asApp().requestConfluence(
+    route`/wiki/api/v2/pages/${String(pageId)}`,
+    {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        id: String(pageId),
+        status: 'current',
+        title,
+        spaceId: String(spaceId),
+        body: {
+          representation: 'storage',
+          value: htmlBody
+        },
+        version: {
+          number: Number(versionNumber),
+          message: versionMessage || 'Updated by Interview Loop Kit'
+        }
+      })
+    }
+  );
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Confluence updatePage(${pageId}) failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const page = await res.json();
+  return {
+    id: String(page.id),
+    title: page.title,
+    spaceId: String(page.spaceId),
+    versionNumber: Number(page.version?.number || versionNumber),
+    webUrlPath: buildConfluenceWebPath(page)
+  };
+}
+
+/**
+ * Create a Confluence page, or update the existing page in-place if the same pageId or
+ * identical title in the same space already exists (idempotent publishing).
+ */
+export async function upsertConfluencePage({ spaceId, title, htmlBody, existingPageId = null, versionMessage = '' }) {
+  let targetExisting = null;
+
+  if (existingPageId) {
+    try {
+      targetExisting = await getConfluencePageById(existingPageId);
+    } catch {
+      targetExisting = null;
+    }
+  }
+
+  if (!targetExisting) {
+    try {
+      const recentPages = await listConfluencePages(50);
+      const match = recentPages.find(
+        (p) => p.title.toLowerCase() === String(title).toLowerCase() && (!spaceId || p.spaceId === String(spaceId))
+      );
+      if (match) {
+        targetExisting = await getConfluencePageById(match.id);
+      }
+    } catch {
+      targetExisting = null;
+    }
+  }
+
+  if (targetExisting) {
+    const updated = await updateConfluencePage({
+      pageId: targetExisting.id,
+      spaceId: targetExisting.spaceId || String(spaceId),
+      title,
+      htmlBody,
+      versionNumber: (targetExisting.versionNumber || 1) + 1,
+      versionMessage
+    });
+    return { ...updated, created: false, updated: true };
+  }
+
+  const created = await createConfluencePage({ spaceId, title, htmlBody });
+  return { ...created, created: true, updated: false };
 }
 
 export async function listJiraProjects() {
@@ -369,7 +504,7 @@ export async function getProjectIssueTypes(projectKey) {
   return (data.issueTypes || []).map((t) => ({ id: t.id, name: t.name, subtask: Boolean(t.subtask) }));
 }
 
-export async function searchJiraIssues(jql) {
+export async function searchJiraIssues(jql, { maxResults = 25 } = {}) {
   const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/search/jql`,
     {
@@ -380,8 +515,8 @@ export async function searchJiraIssues(jql) {
       },
       body: JSON.stringify({
         jql,
-        maxResults: 25,
-        fields: ['summary', 'status', 'labels']
+        maxResults,
+        fields: ['summary', 'status', 'labels', 'issuetype', 'updated']
       })
     }
   );
@@ -394,11 +529,25 @@ export async function searchJiraIssues(jql) {
     id: i.id,
     key: i.key,
     summary: i.fields?.summary || '',
+    status: i.fields?.status?.name || 'Unknown',
+    issueTypeName: i.fields?.issuetype?.name || 'Task',
+    isSubtask: Boolean(i.fields?.issuetype?.subtask),
+    updated: i.fields?.updated || '',
     labels: i.fields?.labels || []
   }));
 }
 
-export async function createJiraIssue({ projectKey, issueTypeId, summary, descriptionText, labels = [] }) {
+export async function createJiraIssue({ projectKey, issueTypeId, summary, descriptionText, labels = [], parentKey = null }) {
+  const fields = {
+    project: { key: projectKey },
+    issuetype: { id: issueTypeId },
+    summary,
+    description: textToAdf(descriptionText),
+    labels
+  };
+  if (parentKey) {
+    fields.parent = { key: parentKey };
+  }
   const res = await activeApi.asApp().requestJira(
     route`/rest/api/3/issue`,
     {
@@ -407,15 +556,7 @@ export async function createJiraIssue({ projectKey, issueTypeId, summary, descri
         Accept: 'application/json',
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        fields: {
-          project: { key: projectKey },
-          issuetype: { id: issueTypeId },
-          summary,
-          description: textToAdf(descriptionText),
-          labels
-        }
-      })
+      body: JSON.stringify({ fields })
     }
   );
   if (!res.ok) {
@@ -423,4 +564,28 @@ export async function createJiraIssue({ projectKey, issueTypeId, summary, descri
     throw new Error(`Jira createIssue failed (${res.status}): ${body.slice(0, 300)}`);
   }
   return await res.json();
+}
+
+export async function linkJiraIssues({ inwardIssueKey, outwardIssueKey, linkTypeName = 'Relates' }) {
+  try {
+    const res = await activeApi.asApp().requestJira(
+      route`/rest/api/3/issueLink`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          type: { name: linkTypeName },
+          inwardIssue: { key: inwardIssueKey },
+          outwardIssue: { key: outwardIssueKey }
+        })
+      }
+    );
+    return res.ok;
+  } catch (err) {
+    console.warn(`linkJiraIssues(${inwardIssueKey} -> ${outwardIssueKey}) warning:`, err.message);
+    return false;
+  }
 }

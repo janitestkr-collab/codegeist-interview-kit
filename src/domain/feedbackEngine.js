@@ -11,6 +11,7 @@
  */
 
 export const MEMO_COMMENT_MARKER = '[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]';
+export const APP_COMMENT_PREFIX = '[INTERVIEW LOOP KIT —';
 
 const VAGUE_JUDGEMENT_PATTERNS = [
   {
@@ -174,10 +175,10 @@ export function analyzeInterviewerFeedback({
 }) {
   const competencies = kit?.competencies || [];
 
-  // Filter out app-generated draft memo comments so repeated runs remain clean and idempotent
+  // Filter out app-generated comments (draft memos, Confluence publish notices) so repeated runs remain clean and idempotent
   const feedbackComments = comments.filter((c) => {
     const txt = String(c.bodyText || '').trim();
-    return txt.length > 0 && !txt.includes(MEMO_COMMENT_MARKER);
+    return txt.length > 0 && !txt.includes(MEMO_COMMENT_MARKER) && !txt.includes(APP_COMMENT_PREFIX);
   });
 
   const evidenceByComp = new Map();
