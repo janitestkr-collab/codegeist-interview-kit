@@ -73,17 +73,30 @@ function statusLozengeAppearance(status) {
   }
 }
 
-function memoStatusBadge(memo, approval) {
-  if (approval) {
+function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale = false) {
+  if (approval && approvalIsCurrent && !memoIsStale) {
     return { label: `Human Decision: ${approval.decision.replace(/_/g, ' ')}`, appearance: 'success' };
+  }
+  if (approval && (!approvalIsCurrent || memoIsStale)) {
+    return { label: 'Re-Review Required (Evidence Changed)', appearance: 'moved' };
   }
   if (!memo) {
     return { label: 'Memo Not Drafted', appearance: 'default' };
   }
+  if (memoIsStale) {
+    return { label: 'Memo Out of Date — Re-Analyze', appearance: 'moved' };
+  }
+  if (memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY') {
+    return { label: 'Comment History Truncated', appearance: 'removed' };
+  }
   if (memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION') {
-    return { label: 'Draft — Ready for Human Approval', appearance: 'inprogress' };
+    return { label: 'Draft — Ready for Human Review', appearance: 'inprogress' };
   }
   return { label: 'Draft — Needs More Evidence', appearance: 'moved' };
+}
+
+function makeClientIdempotencyKey() {
+  return `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 const App = () => {
@@ -108,12 +121,12 @@ const App = () => {
   const [fbScoreOption, setFbScoreOption] = useState(SCORE_OPTIONS[2]);
   const [fbEvidence, setFbEvidence] = useState('');
 
-  // Human approval & governance inputs
+  // Human approval & governance inputs (approver identity is verified server-side, never user-editable)
   const [decisionOption, setDecisionOption] = useState(DECISION_OPTIONS[0]);
-  const [reviewerName, setReviewerName] = useState('');
   const [rationale, setRationale] = useState('');
   const [acknowledgeFlags, setAcknowledgeFlags] = useState(false);
-  const [postAuditComment, setPostAuditComment] = useState(true);
+  const [postAuditComment, setPostAuditComment] = useState(false);
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState(() => makeClientIdempotencyKey());
 
   const loadState = async () => {
     setLoading(true);
@@ -125,7 +138,6 @@ const App = () => {
       } else {
         setState(res);
         if (res.currentUser?.displayName) {
-          setReviewerName((prev) => prev || res.currentUser.displayName);
           setFbInterviewer((prev) => prev || res.currentUser.displayName);
         }
       }
@@ -241,6 +253,10 @@ const App = () => {
       return;
     }
     const curMemo = state?.memo;
+    if (!curMemo || state?.memoIsStale) {
+      setErrorMsg('Evidence has changed or no memo exists. Click "Analyze Feedback & Draft Memo" before recording a decision.');
+      return;
+    }
     const unresolvedCount =
       (curMemo?.biasRiskFlags?.length || 0) +
       (curMemo?.missingScores?.length || 0) +
@@ -257,19 +273,23 @@ const App = () => {
     try {
       const res = await invoke('recordHumanApproval', {
         decision: decisionOption.value,
-        reviewerName: reviewerName.trim() || state?.currentUser?.displayName || 'Hiring Manager',
         rationale: rationale.trim(),
-        acknowledgeUnresolvedFlags: acknowledgeFlags,
-        postAuditComment
+        acknowledgeUnresolvedFlags: acknowledgeFlags === true,
+        postAuditComment: postAuditComment === true,
+        expectedMemoFingerprint: curMemo.evidenceFingerprint || '',
+        idempotencyKey: pendingIdempotencyKey
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Failed to record human approval.');
       } else {
         setRationale('');
         setAcknowledgeFlags(false);
+        setPendingIdempotencyKey(makeClientIdempotencyKey());
         const auditCommentMsg = res.postedAuditCommentId
           ? ` Audit summary posted as Jira comment #${res.postedAuditCommentId}.`
-          : '';
+          : res.auditCommentError
+            ? ` (${res.auditCommentError})`
+            : '';
         setNotice(
           `Human decision "${res.approval.decision.replace(/_/g, ' ')}" appended to immutable audit trail (#${res.approval.sequence}) on ${state?.issue?.key}.${auditCommentMsg}`
         );
@@ -333,18 +353,22 @@ const App = () => {
   };
 
   const handlePublishKitToConfluence = async () => {
+    if (!selectedPublishSpace?.value) {
+      setErrorMsg('Please explicitly select a restricted target Confluence space before publishing.');
+      return;
+    }
     setBusy(true);
     setNotice(null);
     setErrorMsg(null);
     try {
       const res = await invoke('publishKitToConfluence', {
-        spaceId: selectedPublishSpace?.value || ''
+        spaceId: selectedPublishSpace.value
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Could not publish Interview Kit to Confluence.');
       } else {
         setNotice(
-          `${res.updated ? 'Updated' : 'Published'} Confluence page "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) and recorded link in Jira comments.`
+          `${res.updated ? 'Updated' : 'Published'} Confluence page "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}).${res.commentWarning ? ` (${res.commentWarning})` : ''}`
         );
         await loadState();
       }
@@ -356,18 +380,22 @@ const App = () => {
   };
 
   const handlePublishDecisionToConfluence = async () => {
+    if (!selectedPublishSpace?.value) {
+      setErrorMsg('Please explicitly select a restricted target Confluence space (in Tab 1 or below) before publishing.');
+      return;
+    }
     setBusy(true);
     setNotice(null);
     setErrorMsg(null);
     try {
       const res = await invoke('publishDecisionBriefToConfluence', {
-        spaceId: selectedPublishSpace?.value || ''
+        spaceId: selectedPublishSpace.value
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Could not publish Decision Brief to Confluence.');
       } else {
         setNotice(
-          `${res.updated ? 'Updated' : 'Published'} Hiring Decision Brief "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) in Confluence and linked it in Jira comments.`
+          `${res.updated ? 'Updated' : 'Published'} Hiring Decision Brief "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) in Confluence.${res.commentWarning ? ` (${res.commentWarning})` : ''}`
         );
         await loadState();
       }
@@ -390,13 +418,17 @@ const App = () => {
   }
 
   const issue = state?.issue;
+  const permissions = state?.permissions || {};
   const kit = state?.kit;
   const memo = state?.memo;
+  const memoIsStale = Boolean(state?.memoIsStale);
   const approval = state?.approval;
+  const approvalIsCurrent = Boolean(state?.approvalIsCurrent);
+  const legacyUnverifiedApproval = state?.legacyUnverifiedApproval || null;
   const approvalHistory = state?.approvalHistory || [];
   const subtasks = state?.subtasks || [];
   const publishedPages = state?.publishedPages || {};
-  const badge = memoStatusBadge(memo, approval);
+  const badge = memoStatusBadge(memo, approval, approvalIsCurrent, memoIsStale);
 
   const unresolvedBiasCount = memo?.biasRiskFlags?.length || 0;
   const unresolvedMissingCount = memo?.missingScores?.length || 0;
@@ -415,7 +447,7 @@ const App = () => {
   ];
 
   const spaceOptions = [
-    { label: 'Automatic (JD Space or first Global Space)', value: '' },
+    { label: 'Select a restricted Confluence space...', value: '' },
     ...(state?.confluenceSpaces || []).map((s) => ({
       label: `${s.name} (${s.key})`,
       value: s.id
@@ -497,7 +529,7 @@ const App = () => {
               <Stack space="space.050">
                 <Heading size="medium">Interview Loop Kit</Heading>
                 <Text size="small">
-                  Structured hiring for clinics, childcare centres &amp; business teams — stored 100% inside Atlassian.
+                  Structured hiring for clinics, childcare centres &amp; business teams — zero direct third-party API calls; stored in Forge KVS and Jira/Confluence.
                 </Text>
               </Stack>
               <Inline space="space.100" alignBlock="center" shouldWrap>
@@ -630,15 +662,23 @@ const App = () => {
                     {/* Bidirectional Jira & Confluence Workflow Actions */}
                     <Box xcss={subtleBoxStyle}>
                       <Stack space="space.150">
-                        <Heading size="xsmall">Interviewer Assignment &amp; Confluence Sharing</Heading>
+                        <Heading size="xsmall">Role-Based Interview Tasks &amp; Confluence Publishing</Heading>
                         <Inline space="space.100" alignBlock="center" shouldWrap>
-                          <Button appearance="default" isDisabled={busy} onClick={handleCreateSubtasks}>
+                          <Button
+                            appearance="default"
+                            isDisabled={busy || !permissions.canCreate}
+                            onClick={handleCreateSubtasks}
+                          >
                             {subtasks.length >= kit.competencies.length
-                              ? `Interviewer Tasks Assigned (${subtasks.length})`
-                              : `Create Interviewer Sub-tasks (${kit.competencies.length})`}
+                              ? `Role-Based Interview Tasks Created (${subtasks.length})`
+                              : `Create Role-Based Interview Tasks (${kit.competencies.length})`}
                           </Button>
-                          <Button appearance="default" isDisabled={busy} onClick={handlePublishKitToConfluence}>
-                            {publishedPages?.kitPage
+                          <Button
+                            appearance="default"
+                            isDisabled={busy || !permissions.canEdit || !selectedPublishSpace?.value}
+                            onClick={handlePublishKitToConfluence}
+                          >
+                            {publishedPages?.kitPage && publishedPages.kitPage.spaceId === selectedPublishSpace?.value
                               ? 'Update Kit in Confluence'
                               : 'Publish Kit to Confluence'}
                           </Button>
@@ -652,17 +692,20 @@ const App = () => {
                           ) : null}
                         </Inline>
 
-                        {spaceOptions.length > 1 ? (
-                          <Box>
-                            <Label labelFor="publish-space-select">Target Confluence Space (for Kit &amp; Decision Brief)</Label>
-                            <Select
-                              inputId="publish-space-select"
-                              options={spaceOptions}
-                              value={selectedPublishSpace || spaceOptions[0]}
-                              onChange={(opt) => setSelectedPublishSpace(opt)}
-                            />
-                          </Box>
-                        ) : null}
+                        <Box>
+                          <Label labelFor="publish-space-select">
+                            Target Confluence Space (required before publishing — choose a restricted Hiring space)
+                          </Label>
+                          <Select
+                            inputId="publish-space-select"
+                            options={spaceOptions}
+                            value={selectedPublishSpace || spaceOptions[0]}
+                            onChange={(opt) => setSelectedPublishSpace(opt)}
+                          />
+                          <HelperMessage>
+                            Published Confluence pages inherit the target space&apos;s viewing permissions. Only app-owned pages for this issue in the same space are ever updated; unrelated pages are never overwritten.
+                          </HelperMessage>
+                        </Box>
 
                         {subtasks.length > 0 ? (
                           <DynamicTable
@@ -1026,13 +1069,21 @@ const App = () => {
                         ) : null}
 
                         <Inline space="space.100" shouldWrap>
-                          <Button appearance="default" isDisabled={busy} onClick={handlePostDraftComment}>
+                          <Button
+                            appearance="default"
+                            isDisabled={busy || !permissions.canComment}
+                            onClick={handlePostDraftComment}
+                          >
                             Post Draft Memo as Jira Comment
                           </Button>
-                          <Button appearance="default" isDisabled={busy} onClick={handlePublishDecisionToConfluence}>
-                            {publishedPages?.decisionPage
+                          <Button
+                            appearance="default"
+                            isDisabled={busy || !permissions.canEdit || !selectedPublishSpace?.value}
+                            onClick={handlePublishDecisionToConfluence}
+                          >
+                            {publishedPages?.decisionPage && publishedPages.decisionPage.spaceId === selectedPublishSpace?.value
                               ? 'Update Decision Brief in Confluence'
-                              : approval
+                              : approval && approvalIsCurrent
                                 ? 'Publish Approved Brief to Confluence'
                                 : 'Publish Draft Brief to Confluence'}
                           </Button>
@@ -1045,20 +1096,43 @@ const App = () => {
                             </Button>
                           ) : null}
                         </Inline>
+                        {!selectedPublishSpace?.value ? (
+                          <HelperMessage>
+                            Select a restricted Confluence space in Tab 1 before publishing a Decision Brief to Confluence.
+                          </HelperMessage>
+                        ) : null}
                         {publishedPages?.decisionPage ? (
                           <Text size="small">
-                            Archived in Confluence: "{publishedPages.decisionPage.title}" (Page ID: {publishedPages.decisionPage.pageId})
+                            Archived in Confluence: &quot;{publishedPages.decisionPage.title}&quot; (Page ID: {publishedPages.decisionPage.pageId})
                           </Text>
                         ) : null}
                       </Stack>
                     </Box>
 
-                    {/* Latest Human Decision + Immutable Approval Audit Trail */}
+                    {memoIsStale ? (
+                      <SectionMessage appearance="warning" title="Evidence Changed Since Draft Memo — Re-Analysis Required">
+                        <Text>
+                          Jira comments or the interview kit changed after this memo was drafted. Click &quot;Analyze Feedback &amp; Draft Memo&quot; above before recording a human decision.
+                        </Text>
+                      </SectionMessage>
+                    ) : null}
+
+                    {/* Latest Human Decision + Unverified Legacy Reference + Immutable Approval Audit Trail */}
                     {approval ? (
-                      <SectionMessage appearance="success" title={`Latest Human Decision: ${approval.decision.replace(/_/g, ' ')}`}>
+                      <SectionMessage
+                        appearance={approvalIsCurrent && !memoIsStale ? 'success' : 'warning'}
+                        title={
+                          approvalIsCurrent && !memoIsStale
+                            ? `Latest Human Decision (Current Evidence): ${approval.decision.replace(/_/g, ' ')}`
+                            : `Re-Review Required — Prior Decision (${approval.decision.replace(/_/g, ' ')}) Was Recorded On Older Evidence`
+                        }
+                      >
                         <Stack space="space.050">
-                          <Text>Reviewer: {approval.reviewerName} (Account: {approval.reviewerAccountId})</Text>
-                          <Text>Timestamp: {approval.approvedAt}</Text>
+                          <Text>Verified Approver Account: {approval.approverAccountId || approval.reviewerAccountId} ({approval.reviewerName})</Text>
+                          <Text>Timestamp (UTC): {approval.approvedAt}</Text>
+                          {approval.approvedMemoFingerprint ? (
+                            <Text size="small">Evidence Fingerprint: {String(approval.approvedMemoFingerprint).slice(0, 16)}</Text>
+                          ) : null}
                           <Text>Rationale: {approval.rationale}</Text>
                           {approval.flagsExplicitlyAcknowledged ? (
                             <Text size="small">
@@ -1066,6 +1140,15 @@ const App = () => {
                             </Text>
                           ) : null}
                         </Stack>
+                      </SectionMessage>
+                    ) : legacyUnverifiedApproval ? (
+                      <SectionMessage
+                        appearance="warning"
+                        title={`Unverified Legacy Reference Record: ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
+                      >
+                        <Text>
+                          A legacy v2.0 Jira issue-property record exists ({legacyUnverifiedApproval.approvedAt || 'unknown time'}), but Jira issue properties are editable and are not treated as verified KVS audit entries. Record a fresh decision below to establish a verified immutable KVS audit trail.
+                        </Text>
                       </SectionMessage>
                     ) : null}
 
@@ -1076,13 +1159,13 @@ const App = () => {
                             <Heading size="xsmall">
                               Immutable Human Decision Audit Trail ({approvalHistory.length})
                             </Heading>
-                            <Lozenge appearance="inprogress">Append-Only History</Lozenge>
+                            <Lozenge appearance="inprogress">Atomic Append-Only KVS</Lozenge>
                           </Inline>
                           <DynamicTable
                             head={{
                               cells: [
                                 { key: 'seq', content: 'Entry & Decision' },
-                                { key: 'who', content: 'Manager & Time (UTC)' },
+                                { key: 'who', content: 'Verified Approver & Time' },
                                 { key: 'rationale', content: 'Evidence-Based Rationale' }
                               ]
                             }}
@@ -1117,6 +1200,9 @@ const App = () => {
                                     <Stack space="space.050">
                                       <Text weight="bold">{entry.reviewerName}</Text>
                                       <Text size="small">{entry.approvedAt}</Text>
+                                      {entry.approvedMemoFingerprint ? (
+                                        <Text size="small">Ver: {String(entry.approvedMemoFingerprint).slice(0, 10)}</Text>
+                                      ) : null}
                                     </Stack>
                                   )
                                 },
@@ -1131,6 +1217,14 @@ const App = () => {
                     <Box xcss={cardStyle}>
                       <Stack space="space.150">
                         <Heading size="xsmall">Record Human Hiring Manager Decision</Heading>
+                        {!permissions.canApproveHiring ? (
+                          <SectionMessage appearance="warning" title="Approver Permission Required">
+                            <Text>
+                              Recording a human hiring decision requires Jira issue Edit and Transition (or Project Administrator) permissions. Viewers and comment-only interviewers cannot approve hiring decisions.
+                            </Text>
+                          </SectionMessage>
+                        ) : null}
+
                         <Inline space="space.150" shouldWrap>
                           <Box>
                             <Label labelFor="human-decision">Human Decision</Label>
@@ -1141,24 +1235,22 @@ const App = () => {
                               onChange={(opt) => {
                                 setDecisionOption(opt);
                                 setAcknowledgeFlags(false);
+                                setPendingIdempotencyKey(makeClientIdempotencyKey());
                               }}
                             />
                           </Box>
                           <Box>
-                            <Label labelFor="reviewer-name">Approving Manager Name</Label>
-                            <Textfield
-                              id="reviewer-name"
-                              value={reviewerName}
-                              onChange={(e) => setReviewerName(e.target.value)}
-                              placeholder={state?.currentUser?.displayName || 'e.g. Marcus Bennett, Practice Manager'}
-                            />
+                            <Label labelFor="verified-approver-display">Verified Approving User (Read-Only)</Label>
+                            <Box xcss={subtleBoxStyle}>
+                              <Text size="small" weight="bold">
+                                {state?.currentUser?.displayName || 'Authenticated Atlassian User'}
+                              </Text>
+                              <Text size="small">
+                                Bound server-side via Jira /myself (non-spoofable).
+                              </Text>
+                            </Box>
                           </Box>
                         </Inline>
-                        {state?.currentUser?.displayName ? (
-                          <HelperMessage>
-                            Signed-in Jira user detected: {state.currentUser.displayName}. Every decision is appended immutably to the audit trail without overwriting prior entries.
-                          </HelperMessage>
-                        ) : null}
 
                         {requiresGovernanceAck ? (
                           <SectionMessage
@@ -1189,14 +1281,20 @@ const App = () => {
 
                         <Checkbox
                           id="post-audit-comment-checkbox"
-                          label="Also post a human-decision audit summary comment on this Jira issue"
+                          label="Opt-in: Also post a human-decision audit summary comment on this Jira issue (visible to all issue viewers)"
                           isChecked={postAuditComment}
                           onChange={(e) => setPostAuditComment(Boolean(e?.target?.checked))}
                         />
 
                         <Button
                           appearance="primary"
-                          isDisabled={busy || (requiresGovernanceAck && !acknowledgeFlags)}
+                          isDisabled={
+                            busy ||
+                            !permissions.canApproveHiring ||
+                            memoIsStale ||
+                            memo?.commentsTruncated ||
+                            (requiresGovernanceAck && !acknowledgeFlags)
+                          }
                           onClick={handleRecordApproval}
                         >
                           Approve &amp; Record Human Decision

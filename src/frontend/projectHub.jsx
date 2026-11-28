@@ -50,11 +50,17 @@ const FILTER_OPTIONS = [
   { key: 'NEEDS_EVIDENCE', label: 'Needs Evidence / Flags' },
   { key: 'CALIBRATION_GAP', label: 'Calibration Split' },
   { key: 'BIAS_RISK', label: 'Bias Risk' },
-  { key: 'APPROVED', label: 'Human Approved' }
+  { key: 'REVIEWED', label: 'Human Reviewed' }
 ];
 
 function approvalAppearance(candidate) {
   if (candidate.approvalDecision) {
+    if (!candidate.approvalIsCurrent) {
+      return {
+        label: `Re-Review Required (Prior: ${candidate.approvalDecision.replace(/_/g, ' ')})`,
+        appearance: 'moved'
+      };
+    }
     return {
       label: candidate.approvalDecision.replace(/_/g, ' '),
       appearance: candidate.approvalDecision === 'DO_NOT_PROCEED' ? 'removed' : 'success'
@@ -84,12 +90,13 @@ const ProjectHubApp = () => {
   // Confirmation modal for 1-click sample loop seeding
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [selectedSpaceOption, setSelectedSpaceOption] = useState(null);
+  const [includeAllProjectIssues, setIncludeAllProjectIssues] = useState(false);
 
-  const loadHub = async () => {
+  const loadHub = async (includeAll = includeAllProjectIssues) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await invoke('getProjectHubState');
+      const res = await invoke('getProjectHubState', { includeAllProjectIssues: includeAll });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Failed to load Hiring Loop Hub.');
       } else {
@@ -119,7 +126,7 @@ const ProjectHubApp = () => {
     setErrorMsg(null);
     try {
       const res = await invoke('loadSampleHiringLoop', {
-        spaceId: selectedSpaceOption?.value || ''
+        spaceId: selectedSpaceOption?.value || '__jira_only__'
       });
       setShowDemoModal(false);
       if (!res?.ok) {
@@ -127,10 +134,12 @@ const ProjectHubApp = () => {
       } else {
         const jdMsg = res.confluence
           ? `Confluence JD "${res.confluence.title}" (${res.confluence.created ? 'created' : 'reused'}). `
-          : '';
+          : 'Jira-only JD mode (no Confluence page created). ';
+        const recoveredMsg =
+          res.recoveredCommentsCount > 0 ? ` Recovered ${res.recoveredCommentsCount} missing comment(s).` : '';
         const warnMsg = res.confluenceWarning ? ` (${res.confluenceWarning})` : '';
         setNotice(
-          `${jdMsg}Loaded fictional demo loop in ${res.projectKey}: ${res.createdCount} candidate(s) created, ${res.reusedCount} reused.${warnMsg}`
+          `${jdMsg}Loaded fictional demo loop in ${res.projectKey}: ${res.createdCount} candidate(s) created, ${res.reusedCount} reused.${recoveredMsg}${warnMsg}`
         );
         await loadHub();
       }
@@ -149,7 +158,9 @@ const ProjectHubApp = () => {
     calibrationGapCandidates: 0,
     biasOrMissingCandidates: 0,
     biasRiskCandidates: 0,
-    humanApprovedCount: 0
+    humanReviewedCount: 0,
+    proceedApprovedCurrentCount: 0,
+    staleApprovalCount: 0
   };
 
   const filteredCandidates = useMemo(() => {
@@ -166,7 +177,7 @@ const ProjectHubApp = () => {
         return candidates.filter((c) => c.calibrationGapCount > 0);
       case 'BIAS_RISK':
         return candidates.filter((c) => c.biasFlagCount > 0);
-      case 'APPROVED':
+      case 'REVIEWED':
         return candidates.filter((c) => Boolean(c.approvalDecision));
       default:
         return candidates;
@@ -174,7 +185,7 @@ const ProjectHubApp = () => {
   }, [candidates, filter]);
 
   const spaceOptions = [
-    { label: 'Automatic (first global Confluence space)', value: '' },
+    { label: 'Jira descriptions only (do not write to Confluence)', value: '__jira_only__' },
     ...(state?.confluenceSpaces || []).map((s) => ({
       label: `${s.name} (${s.key})`,
       value: s.id
@@ -295,10 +306,9 @@ const ProjectHubApp = () => {
           content: (
             <Stack space="space.050">
               <Lozenge appearance={decisionBadge.appearance}>{decisionBadge.label}</Lozenge>
-              {c.reviewerName ? (
+              {c.approvalHistoryCount > 0 ? (
                 <Text size="small">
-                  By: {c.reviewerName}
-                  {c.approvalHistoryCount > 1 ? ` (${c.approvalHistoryCount} audit entries)` : ''}
+                  Audit entries: {c.approvalHistoryCount}
                 </Text>
               ) : null}
               <Button appearance="subtle" spacing="compact" onClick={() => openIssue(c.key)}>
@@ -321,14 +331,38 @@ const ProjectHubApp = () => {
               <Stack space="space.050">
                 <Heading size="large">Hiring Loop Hub — {state?.projectKey || 'Project'}</Heading>
                 <Text size="small">
-                  Compare candidate evidence coverage, vague-note coaching flags, calibration splits, and human approvals across this project — 100% inside Atlassian with zero external egress.
+                  Compare candidate evidence coverage, vague-note coaching flags, calibration splits, and human decisions across this project — no direct external API calls (stored in Forge KVS and Jira/Confluence).
+                </Text>
+                <Text size="small">
+                  Scanned latest {state?.scannedIssueCount ?? 0} issue(s) (limit {state?.scanLimit || 50}
+                  {state?.scanMayBeTruncated ? ' — more issues exist in Jira' : ''})
+                  {state?.nonCandidateIssueCount > 0
+                    ? ` · ${state.nonCandidateIssueCount} non-hiring project issue(s) hidden`
+                    : ''}
                 </Text>
               </Stack>
               <Inline space="space.100" shouldWrap>
-                <Button appearance="primary" isDisabled={busy} onClick={() => setShowDemoModal(true)}>
+                <Button
+                  appearance="primary"
+                  isDisabled={busy || !state?.permissions?.canCreate}
+                  onClick={() => setShowDemoModal(true)}
+                >
                   Load Fictional Demo Loop
                 </Button>
-                <Button appearance="default" isDisabled={busy} onClick={loadHub}>
+                {state?.nonCandidateIssueCount > 0 ? (
+                  <Button
+                    appearance="subtle"
+                    isDisabled={busy}
+                    onClick={() => {
+                      const next = !includeAllProjectIssues;
+                      setIncludeAllProjectIssues(next);
+                      loadHub(next);
+                    }}
+                  >
+                    {includeAllProjectIssues ? 'Show Hiring Candidates Only' : 'Show All Project Issues'}
+                  </Button>
+                ) : null}
+                <Button appearance="default" isDisabled={busy} onClick={() => loadHub()}>
                   Refresh
                 </Button>
               </Inline>
@@ -384,10 +418,13 @@ const ProjectHubApp = () => {
           </Box>
           <Box xcss={kpiCardStyle}>
             <Stack space="space.050">
-              <Text size="small">Human Approved</Text>
-              <Inline space="space.075" alignBlock="center">
-                <Heading size="medium">{kpis.humanApprovedCount}</Heading>
-                <Lozenge appearance="success">No Auto-Decision</Lozenge>
+              <Text size="small">Human Reviewed</Text>
+              <Inline space="space.075" alignBlock="center" shouldWrap>
+                <Heading size="medium">{kpis.humanReviewedCount}</Heading>
+                <Lozenge appearance="success">{kpis.proceedApprovedCurrentCount} Proceed</Lozenge>
+                {kpis.staleApprovalCount > 0 ? (
+                  <Lozenge appearance="moved">{kpis.staleApprovalCount} Re-Review</Lozenge>
+                ) : null}
               </Inline>
             </Stack>
           </Box>

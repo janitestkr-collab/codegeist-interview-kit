@@ -1,38 +1,39 @@
 # Privacy Policy — Interview Loop Kit
 
-**Effective Date:** November 27, 2026  
+**Effective Date:** November 29, 2026  
 **Publisher:** NeedPair (`Dae Rim Lee`)  
 **Contact:** [needpairteam@gmail.com](mailto:needpairteam@gmail.com)
 
-Interview Loop Kit is an Atlassian Forge app (**Runs on Atlassian** eligible) that runs entirely inside Atlassian's cloud infrastructure on your Atlassian site.
+Interview Loop Kit is an Atlassian Forge app (**Runs on Atlassian** eligible) that executes inside Atlassian's Forge runtime without making direct calls to third-party APIs.
 
 ---
 
-## 1. Data the App Reads
-When invoked by a user (through the Jira Issue Panel, the `Interview Kit Builder` Rovo Agent, or the `Interview Loop Kit MCP` actions), the app reads only the Atlassian site data required to build structured interview kits and analyze interviewer notes:
-- **Confluence (read-only):** Job description page title, body text, and space metadata for pages you reference or search.
-- **Jira (read/write on issues where invoked):** Issue summary, description, labels, comments (interviewer feedback), and app-scoped issue properties.
+## 1. Data the App Reads & Writes (User-Scoped Permissions)
+All Jira and Confluence requests execute under the invoking user's permissions (`api.asUser()`) so Jira and Confluence enforce existing project, issue, space, and page access controls:
+- **Confluence (read & explicit user-triggered write):** Reads job description pages and space lists the invoking user can view. Writes Confluence pages **only** when a user explicitly selects a target Confluence space and triggers *Publish Kit to Confluence*, *Publish Decision Brief to Confluence*, or *Load Fictional Demo Loop* (with a Confluence space selected).
+- **Jira (read & write on issues/projects where the invoking user has permission):** Reads issue details, comments (paginated), project issue types, and the signed-in user's display name/permissions (`/rest/api/3/myself`, `/rest/api/3/mypermissions`). Writes candidate issues, role-based interview sub-tasks, optional opt-in draft/audit comments, and minimal non-PII status issue properties.
 
-## 2. Data the App Stores (100% Inside Atlassian)
-All data persisted by Interview Loop Kit stays strictly inside Atlassian-managed storage on the customer's own Atlassian Cloud site:
-- **Forge Key-Value Store (`@forge/kvs`)** and **Jira Issue Properties** (`interview-loop-kit`, `interview-loop-memo`, `interview-loop-approval`):
-  - Generated interview kit (role title, competencies, questions, 1–4 rubric, Do-Not-Ask guardrails, source Confluence page ID).
-  - Synthesized draft decision memo (evidence matrix, missing scores, vague-feedback flags, calibration splits).
-  - **Human-approval audit record** (when explicitly submitted by a hiring manager): selected decision, written rationale, typed reviewer display name, invoking user's Atlassian `accountId`, and UTC timestamp.
-- **Forge Runtime Logs:** Short operational `INFO` log lines recording the action name, Jira issue key, and invoking Atlassian `accountId` for troubleshooting inside Atlassian Developer Console.
+## 2. Where Data Is Stored & Minimization Rules
+The app makes **zero direct calls to third-party APIs** and persists data strictly inside Atlassian-managed storage on the customer's site:
+- **Forge Key-Value Store (`@forge/kvs`, app-isolated per product installation):**
+  - Generated interview kit (`kit:<issueKey>`), synthesized draft decision memo (`memo:<issueKey>`), atomic append-only human decision audit entries (`approval-entry:<issueKey>:NNNNNN`, including `approverAccountId`, resolved display name, UTC timestamp, evidence fingerprint, decision, and rationale), sub-task references, and published Confluence page references.
+- **Jira Issue Properties (minimal non-PII status & reference mirrors ONLY):**
+  - `interview-loop-kit`, `interview-loop-memo`, and `interview-loop-approval` store only non-PII status metadata, counts, timestamps, evidence version fingerprints, and `approverAccountId`. Free-text rationales, JD excerpts, and reviewer display names are **not** written to Jira entity properties.
+  - Legacy v2.0 issue-property mirrors created prior to this upgrade are not deleted automatically and are flagged as unverified legacy references if no KVS record exists.
+- **Confluence Published Pages (user-selected space only):**
+  - Published Decision Briefs omit raw `accountId` values and withhold verbatim protected-characteristic bias excerpts (showing category & guidance only). Published pages inherit the viewing permissions of the Confluence space chosen by the user.
+- **Forge Runtime Logs:**
+  - Short operational log lines record action names and Jira issue keys only (no user `accountId` or candidate feedback text).
 
-## 3. Zero External Data Egress & No Third-Party Sharing
-- **No external servers or third-party services:** `manifest.yml` declares zero `permissions.external` entries and zero webtriggers.
-- **No external LLM APIs:** The Forge functions execute deterministically in Node.js 24 inside Atlassian Forge. Conversational Rovo Agent features run natively inside Atlassian Rovo.
-- **No analytics, tracking, advertising, or data sale:** NeedPair does not collect, export, sell, or share customer data with any third party.
+## 3. Data-Handling Boundaries (Forge, Rovo, and MCP)
+- **No direct third-party egress:** `manifest.yml` declares zero `permissions.external` entries and zero webtriggers. Deterministic kit generation and feedback analysis execute in Node.js 24 inside Forge.
+- **Rovo & MCP boundary:** When a customer uses Atlassian Rovo Chat or connects an external MCP client to `rovo:mcp`, Atlassian Rovo and the customer's connected MCP client are governed by their respective Atlassian / client data-handling terms.
+- **No analytics, tracking, advertising, or data sale:** NeedPair does not collect, export, sell, or share customer data.
 
-## 4. Data Retention & Deletion
-- **Forge Key-Value Store (`@forge/kvs`):** Uninstalling Interview Loop Kit from your Atlassian site deletes the app's Forge-hosted storage in accordance with Atlassian Forge lifecycle policies.
-- **Jira Issue Properties & Draft Comments:** Stored directly on your Jira issues; deleting a Jira issue removes its issue properties and comments, or a Jira administrator can delete the properties (`interview-loop-kit`, `interview-loop-memo`, `interview-loop-approval`) via the Jira Cloud REST API at any time.
-- **Forge Runtime Logs:** Retained only within Atlassian's standard Forge log retention window.
+## 4. Data Retention, Deletion & User Privacy Requests
+- **Uninstalling the app:** Removing Interview Loop Kit from your Atlassian site deletes Forge KVS data according to Atlassian Forge's standard post-uninstall retention lifecycle.
+- **Jira & Confluence artifacts:** Deleting a Jira issue removes its Jira comments and issue properties, **but does not automatically delete separately published Confluence pages or Forge KVS entries**. Confluence pages can be archived or deleted directly in Confluence by authorized space administrators.
+- **Personal data inquiries & deletion requests:** Note that this app currently does not declare `report:personal-data` / automated GDPR polling webhooks; site administrators should minimize sensitive personal data in candidate feedback notes and contact **needpairteam@gmail.com** for any privacy or deletion inquiries.
 
 ## 5. Demo Data
-All demonstration scripts, screenshots, and sample videos use 100% fictional organizations (*Oakridge Pediatric Clinic & Early Care Hub*), fictional candidates (*Priya Nair*, *Jordan Alvarez*), and fictional interviewers (*Dr. Hannah Sato*, *Marcus Bennett*, *Elena Ortiz*). Apart from the developer's own Atlassian display name, which appears as assignee/reporter in the screenshots and video, no real personal data is included in the repository or demo materials.
-
-## 6. Contact & Deletion Requests
-For questions, support, or privacy inquiries, contact **NeedPair** at **needpairteam@gmail.com**.
+All demonstration datasets (`src/domain/demoSeedData.js`, `scripts/seed-demo.mjs`) use 100% fictional organizations (*Oakridge Pediatric Clinic & Early Care Hub*), fictional candidates (*Priya Nair*, *Jordan Alvarez*, *Sam Rivera*), and fictional interviewers (*Dr. Hannah Sato*, *Marcus Bennett*, *Elena Ortiz*).

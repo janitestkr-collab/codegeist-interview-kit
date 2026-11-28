@@ -191,4 +191,3 @@ permissions:
     - read:page:confluence
     - write:page:confluence
     - read:space:confluence
-    - search:confluence

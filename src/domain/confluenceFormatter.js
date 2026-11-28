@@ -15,11 +15,16 @@ export function escapeXml(value) {
 /**
  * Render a structured Interview Kit as valid Confluence Storage Format XHTML.
  */
+export function buildAppPageOwnershipMarker(issueKey, docType) {
+  return `interview-loop-kit:${docType}:${String(issueKey || '').trim()}`;
+}
+
 export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateName = '' }) {
   const safeRole = escapeXml(kit?.roleTitle || 'Hiring Role');
   const safeSetting = escapeXml(kit?.workplaceSetting || 'Business Team');
   const safeIssue = escapeXml(issueKey || kit?.issueKey || 'Jira Issue');
   const safeCandidate = escapeXml(candidateName || safeIssue);
+  const ownershipMarker = escapeXml(buildAppPageOwnershipMarker(issueKey || kit?.issueKey, 'kit'));
   const sourceLabel = kit?.source?.type === 'confluence-page'
     ? `Confluence Page "${escapeXml(kit.source.title)}" (ID ${escapeXml(kit.source.ref)})`
     : `Jira Issue ${escapeXml(kit?.source?.ref || safeIssue)}`;
@@ -86,34 +91,55 @@ export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateN
     '<h3>Do Not Ask — Protected Characteristics Guardrail</h3>',
     '<p>Keep every interview focused strictly on job-relevant competencies and published schedule requirements.</p>',
     `<table><thead><tr><th>Protected Area</th><th>Do NOT Ask</th><th>Ask This Instead</th></tr></thead><tbody>${doNotAskRows}</tbody></table>`,
-    '</ac:rich-text-body></ac:structured-macro>'
+    '</ac:rich-text-body></ac:structured-macro>',
+    `<p><em>App Reference: ${ownershipMarker}</em></p>`
   ].join('\n');
 }
 
 /**
- * Render an evidence-based Hiring Decision Brief (Draft or Human Approved)
- * as valid Confluence Storage Format XHTML for HR audit archiving.
+ * Render an evidence-based Hiring Decision Brief (Draft, Human Approved, or Re-Review Required)
+ * as valid Confluence Storage Format XHTML. Minimizes personal identifiers and avoids copying
+ * verbatim protected-characteristic quotes into broader Confluence pages.
  */
-export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, approvalHistory = [], issueKey = '' }) {
+export function buildDecisionBriefConfluenceHtml({
+  kit,
+  memo,
+  approval = null,
+  approvalHistory = [],
+  approvalIsCurrent = false,
+  issueKey = ''
+}) {
   const safeIssue = escapeXml(issueKey || memo?.issueKey || 'Jira Issue');
   const safeCandidate = escapeXml(memo?.candidateName || safeIssue);
   const safeRole = escapeXml(memo?.roleTitle || kit?.roleTitle || 'Hiring Role');
+  const ownershipMarker = escapeXml(buildAppPageOwnershipMarker(issueKey || memo?.issueKey, 'decision'));
 
-  const bannerHtml = approval
-    ? [
-        '<ac:structured-macro ac:name="tip"><ac:rich-text-body>',
-        `<p><strong>HUMAN DECISION RECORDED: ${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong></p>`,
-        `<p><strong>Approving Manager:</strong> ${escapeXml(approval.reviewerName)} (Account ID: ${escapeXml(approval.reviewerAccountId)})</p>`,
-        `<p><strong>Approved At (UTC):</strong> ${escapeXml(approval.approvedAt)}</p>`,
-        `<p><strong>Evidence-Based Human Rationale:</strong> ${escapeXml(approval.rationale)}</p>`,
-        '</ac:rich-text-body></ac:structured-macro>'
-      ].join('')
-    : [
-        '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
-        '<p><strong>DRAFT DECISION BRIEF — HUMAN APPROVAL REQUIRED (Auto-Decision Disabled)</strong></p>',
-        '<p>Interview Loop Kit never makes automated hiring decisions. Review all evidence gaps below and record an explicit human decision in the Jira Issue Panel.</p>',
-        '</ac:rich-text-body></ac:structured-macro>'
-      ].join('');
+  let bannerHtml;
+  if (approval && approvalIsCurrent) {
+    bannerHtml = [
+      '<ac:structured-macro ac:name="tip"><ac:rich-text-body>',
+      `<p><strong>HUMAN DECISION RECORDED (CURRENT EVIDENCE): ${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong></p>`,
+      `<p><strong>Audit Entry:</strong> #${escapeXml(approval.sequence || 1)} (${escapeXml(approval.entryId || 'recorded')}) | <strong>Approved At (UTC):</strong> ${escapeXml(approval.approvedAt)}</p>`,
+      `<p><strong>Evidence Version Fingerprint:</strong> <code>${escapeXml(String(approval.approvedMemoFingerprint || '').slice(0, 16))}</code></p>`,
+      `<p><strong>Evidence-Based Human Rationale:</strong> ${escapeXml(approval.rationale)}</p>`,
+      '<p><em>Approver identity (Atlassian accountId) is preserved inside restricted Forge KVS audit logs and omitted here to minimize Confluence PII replication.</em></p>',
+      '</ac:rich-text-body></ac:structured-macro>'
+    ].join('');
+  } else if (approval && !approvalIsCurrent) {
+    bannerHtml = [
+      '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
+      '<p><strong>RE-REVIEW REQUIRED — EVIDENCE CHANGED SINCE PRIOR HUMAN DECISION</strong></p>',
+      `<p>A prior decision (<strong>${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong> at ${escapeXml(approval.approvedAt)}) is preserved in the audit trail below, but candidate feedback or memo evidence changed afterward. Record a fresh human decision in Jira before proceeding.</p>`,
+      '</ac:rich-text-body></ac:structured-macro>'
+    ].join('');
+  } else {
+    bannerHtml = [
+      '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
+      '<p><strong>DRAFT DECISION BRIEF — HUMAN APPROVAL REQUIRED (Auto-Decision Disabled)</strong></p>',
+      '<p>Interview Loop Kit never makes automated hiring decisions. Review all evidence gaps below and record an explicit human decision in the Jira Issue Panel.</p>',
+      '</ac:rich-text-body></ac:structured-macro>'
+    ].join('');
+  }
 
   const evidenceRows = (memo?.evidenceTable || [])
     .map((row) => {
@@ -142,11 +168,12 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, a
   const biasHtml = memo?.biasRiskFlags?.length
     ? [
         '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
-        '<h3>High Severity: Protected-Characteristic Bias Risk Flags</h3>',
+        '<h3>High Severity: Protected-Characteristic Bias Risk Flags (Summary Only)</h3>',
+        '<p><em>Verbatim excerpts are withheld from Confluence to avoid replicating sensitive personal notes; inspect and remediate directly in the Jira Issue Panel.</em></p>',
         `<ul>${memo.biasRiskFlags
           .map(
             (b) =>
-              `<li><strong>[${escapeXml(b.category)}] ${escapeXml(b.interviewer)}:</strong> &quot;${escapeXml(b.excerpt)}&quot; — ${escapeXml(b.guidance)}</li>`
+              `<li><strong>[${escapeXml(b.category)}]</strong> — ${escapeXml(b.guidance)}</li>`
           )
           .join('')}</ul>`,
         '</ac:rich-text-body></ac:structured-macro>'
@@ -174,10 +201,10 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, a
   const auditHistoryHtml = Array.isArray(approvalHistory) && approvalHistory.length > 0
     ? [
         '<h2>Immutable Human Decision Audit Trail</h2>',
-        `<table><thead><tr><th>#</th><th>Decision</th><th>Manager (Account)</th><th>Timestamp (UTC)</th><th>Flags Acknowledged</th><th>Rationale</th></tr></thead><tbody>${approvalHistory
+        `<table><thead><tr><th>#</th><th>Decision</th><th>Evidence Fingerprint</th><th>Timestamp (UTC)</th><th>Flags Acknowledged</th><th>Rationale</th></tr></thead><tbody>${approvalHistory
           .map(
             (entry, idx) =>
-              `<tr><td>${escapeXml(entry.sequence || idx + 1)}</td><td><strong>${escapeXml(String(entry.decision || '').replace(/_/g, ' '))}</strong></td><td>${escapeXml(entry.reviewerName || 'Hiring Manager')} (${escapeXml(entry.reviewerAccountId || 'unknown')})</td><td>${escapeXml(entry.approvedAt || '')}</td><td>${entry.flagsExplicitlyAcknowledged ? 'Yes (Reviewed)' : 'N/A'}</td><td>${escapeXml(entry.rationale || '')}</td></tr>`
+              `<tr><td>${escapeXml(entry.sequence || idx + 1)}</td><td><strong>${escapeXml(String(entry.decision || '').replace(/_/g, ' '))}</strong></td><td><code>${escapeXml(String(entry.approvedMemoFingerprint || 'legacy').slice(0, 12))}</code></td><td>${escapeXml(entry.approvedAt || '')}</td><td>${entry.flagsExplicitlyAcknowledged ? 'Yes (Reviewed)' : 'N/A'}</td><td>${escapeXml(entry.rationale || '')}</td></tr>`
           )
           .join('')}</tbody></table>`
       ].join('\n')
@@ -190,6 +217,7 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, a
     `<tr><th>Candidate</th><td>${safeCandidate}</td><th>Jira Issue</th><td>${safeIssue}</td></tr>`,
     `<tr><th>Role</th><td>${safeRole}</td><th>Evidence Readiness</th><td>${escapeXml(memo?.evidenceReadiness || 'UNKNOWN')}</td></tr>`,
     `<tr><th>Comments Analyzed</th><td>${escapeXml(memo?.feedbackCommentCount ?? 0)}</td><th>Interviewers</th><td>${escapeXml(memo?.interviewerCount ?? 0)}</td></tr>`,
+    `<tr><th>Evidence Version</th><td colspan="3"><code>${escapeXml(String(memo?.evidenceFingerprint || '').slice(0, 16))}</code></td></tr>`,
     `<tr><th>Summary</th><td colspan="3">${escapeXml(memo?.summaryBanner || '')}</td></tr>`,
     '</tbody></table>',
     biasHtml,
@@ -204,7 +232,7 @@ export function buildDecisionBriefConfluenceHtml({ kit, memo, approval = null, a
     followUpsHtml,
     auditHistoryHtml,
     '<hr/>',
-    `<p><em>Published by Interview Loop Kit inside Atlassian Forge (${escapeXml(new Date().toISOString())}). Zero external data egress. Human hiring manager accountability applies to all decisions.</em></p>`
+    `<p><em>Published by Interview Loop Kit inside Atlassian Forge (${escapeXml(new Date().toISOString())}). App Reference: ${ownershipMarker}. Human hiring manager accountability applies to all decisions.</em></p>`
   ].join('\n');
 }
 

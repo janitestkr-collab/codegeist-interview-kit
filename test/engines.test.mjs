@@ -8,11 +8,15 @@ import {
 } from '../src/domain/kitEngine.js';
 import {
   analyzeInterviewerFeedback,
+  computeEvidenceFingerprint,
   evaluateApprovalGovernanceGate,
+  isAppGeneratedComment,
+  isApprovalCurrentForMemo,
   MEMO_COMMENT_MARKER
 } from '../src/domain/feedbackEngine.js';
 import {
   escapeXml,
+  buildAppPageOwnershipMarker,
   buildInterviewKitConfluenceHtml,
   buildDecisionBriefConfluenceHtml,
   buildSubtaskDescription
@@ -113,6 +117,7 @@ test('analyzeInterviewerFeedback groups evidence, flags vague judgements, missin
   assert.equal(memo.status, 'DRAFT_PENDING_HUMAN_APPROVAL');
   assert.equal(memo.autoDecisionBlocked, true);
   assert.equal(memo.feedbackCommentCount, 3, 'Must ignore prior draft memo comments');
+  assert.ok(memo.evidenceFingerprint && memo.evidenceFingerprint.length === 64);
 
   // Detects vague judgements
   assert.ok(memo.vagueJudgementFlags.length >= 3, `Expected >=3 vague flags, got ${memo.vagueJudgementFlags.length}`);
@@ -154,7 +159,7 @@ test('analyzeInterviewerFeedback flags protected-characteristic bias risk mentio
   assert.equal(memo.evidenceReadiness, 'NEEDS_MORE_EVIDENCE');
 });
 
-test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, decision brief, and subtasks', () => {
+test('confluenceFormatter escapes XML, embeds ownership markers, minimizes PII, and reflects current vs stale approval', () => {
   assert.equal(escapeXml('A & B <tag> "quote"'), 'A &amp; B &lt;tag&gt; &quot;quote&quot;');
 
   const kit = generateInterviewKit({
@@ -175,6 +180,7 @@ test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, d
   assert.match(kitHtml, /ac:structured-macro ac:name="warning"/);
   assert.match(kitHtml, /Priya Nair &lt;Fictional&gt;/);
   assert.match(kitHtml, /Do Not Ask/);
+  assert.ok(kitHtml.includes(buildAppPageOwnershipMarker('HIRE-1', 'kit')));
 
   const memo = analyzeInterviewerFeedback({
     kit,
@@ -183,30 +189,57 @@ test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, d
         id: 'x1',
         authorName: 'App',
         bodyText: '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]\nPublished Kit page'
+      },
+      {
+        id: 'x2',
+        authorName: 'Reviewer B',
+        bodyText: 'Interviewer: Reviewer B\nShe mentioned starting a family soon so availability might drop.'
       }
     ],
     candidateName: 'Priya Nair',
     issueKey: 'HIRE-1'
   });
-  assert.equal(memo.feedbackCommentCount, 0, 'Confluence publish link comments must be ignored in feedback analysis');
+  assert.equal(memo.feedbackCommentCount, 1, 'Confluence publish link comments must be ignored in feedback analysis');
 
   const draftBriefHtml = buildDecisionBriefConfluenceHtml({ kit, memo, approval: null, issueKey: 'HIRE-1' });
   assert.match(draftBriefHtml, /DRAFT DECISION BRIEF — HUMAN APPROVAL REQUIRED/);
+  assert.ok(draftBriefHtml.includes(buildAppPageOwnershipMarker('HIRE-1', 'decision')));
+  // Verbatim sensitive bias quote must NOT be replicated to Confluence
+  assert.doesNotMatch(draftBriefHtml, /starting a family soon/);
+  assert.match(draftBriefHtml, /Summary Only/);
+
+  const approvalRecord = {
+    sequence: 1,
+    entryId: 'apr-1-test',
+    decision: 'PROCEED_TO_OFFER',
+    reviewerName: 'Marcus Bennett',
+    approverAccountId: 'acct-secret-123',
+    approvedAt: '2026-11-29T00:00:00.000Z',
+    approvedMemoFingerprint: memo.evidenceFingerprint,
+    rationale: 'Strong verified safety and family communication evidence.'
+  };
 
   const approvedBriefHtml = buildDecisionBriefConfluenceHtml({
     kit,
     memo,
-    approval: {
-      decision: 'PROCEED_TO_OFFER',
-      reviewerName: 'Marcus Bennett',
-      reviewerAccountId: 'acct-1',
-      approvedAt: '2026-11-29T00:00:00.000Z',
-      rationale: 'Strong verified safety and family communication evidence.'
-    },
+    approval: approvalRecord,
+    approvalHistory: [approvalRecord],
+    approvalIsCurrent: true,
     issueKey: 'HIRE-1'
   });
-  assert.match(approvedBriefHtml, /HUMAN DECISION RECORDED: PROCEED TO OFFER/);
-  assert.match(approvedBriefHtml, /Marcus Bennett/);
+  assert.match(approvedBriefHtml, /HUMAN DECISION RECORDED \(CURRENT EVIDENCE\): PROCEED TO OFFER/);
+  assert.doesNotMatch(approvedBriefHtml, /acct-secret-123/, 'Raw accountId must be omitted from Confluence Decision Brief');
+
+  const staleBriefHtml = buildDecisionBriefConfluenceHtml({
+    kit,
+    memo,
+    approval: approvalRecord,
+    approvalHistory: [approvalRecord],
+    approvalIsCurrent: false,
+    issueKey: 'HIRE-1'
+  });
+  assert.match(staleBriefHtml, /RE-REVIEW REQUIRED/);
+  assert.doesNotMatch(staleBriefHtml, /HUMAN DECISION RECORDED \(CURRENT EVIDENCE\)/);
 
   const subtaskDesc = buildSubtaskDescription({
     kit,
@@ -219,7 +252,7 @@ test('confluenceFormatter escapes XML and renders valid storage XHTML for kit, d
   assert.match(subtaskDesc, /JD-Anchored Probe:/);
 });
 
-test('Improvement 4: 12-competency catalog generates non-clinic Business Teams kits for Sales, HR, Finance, and Support JDs', () => {
+test('Improvement 4 + G3: 12-competency catalog generates non-clinic kits for Sales, HR, Finance, Support, and Marketing without safety false positives', () => {
   assert.equal(COMPETENCY_CATALOG.length, 12);
 
   const clinicOnlyIds = new Set([
@@ -264,16 +297,27 @@ test('Improvement 4: 12-competency catalog generates non-clinic Business Teams k
   assert.ok(hrKit.detectedTools.includes('BambooHR'));
   assert.ok(hrKit.detectedTools.includes('Payroll'));
 
-  // 3. Finance & Support check
+  // 3. Finance JD mentioning "compliance", "safety", and "data privacy" (G3 regression!)
   const finKit = generateInterviewKit({
     roleTitle: 'Finance Operations Controller',
-    jdText: 'Own monthly accounting close, QuickBooks reconciliation, SOC 2 internal controls, P&L budget forecasting, and vendor audits.',
+    jdText: 'Own monthly accounting close, QuickBooks reconciliation, SOC 2 internal controls, P&L budget forecasting, data privacy governance, and financial safety audits.',
     issueKey: 'FIN-1'
   });
   assert.equal(finKit.workplaceSetting, 'Finance & Operations');
   assert.ok(finKit.competencies.some((c) => c.id === 'finance-compliance-controls'));
-  assert.ok(finKit.competencies.every((c) => !clinicOnlyIds.has(c.id)));
+  assert.ok(finKit.competencies.every((c) => !clinicOnlyIds.has(c.id)), 'Finance JD with "safety" & "privacy" must NOT match clinic safety-hygiene-compliance');
 
+  // 4. Growth Marketing JD mentioning "brand safety" & "customer privacy" (G3 regression!)
+  const mktKit = generateInterviewKit({
+    roleTitle: 'Growth Marketing Manager',
+    jdText: 'Lead paid campaign optimization, GA4 attribution funnel, SEO content calendar, brand safety guidelines, and customer privacy compliance across ad channels.',
+    issueKey: 'MKT-1'
+  });
+  assert.equal(mktKit.workplaceSetting, 'Marketing & Growth');
+  assert.ok(mktKit.competencies.some((c) => c.id === 'marketing-campaign-execution'));
+  assert.ok(mktKit.competencies.every((c) => !clinicOnlyIds.has(c.id)), 'Marketing JD with "brand safety" & "privacy" must NOT match clinic safety-hygiene-compliance');
+
+  // 5. Support JD
   const supKit = generateInterviewKit({
     roleTitle: 'Customer Support Team Lead',
     jdText: 'Triage Zendesk support tickets against strict SLA targets, reduce customer churn, maintain CSAT and knowledge base escalation playbooks.',
@@ -331,13 +375,132 @@ test('Improvement 4: parseCustomCompetencies supports Confluence HTML tables and
   assert.equal(parsedMd[1].name, 'Attribution Modeling');
 });
 
-test('Improvement 4: evaluateApprovalGovernanceGate enforces explicit acknowledgement on PROCEED_TO_OFFER when flags exist', () => {
+test('G3: isAppGeneratedComment filters only line-0 canonical app markers and preserves mid-body mentions', () => {
+  assert.equal(isAppGeneratedComment({ bodyText: `${MEMO_COMMENT_MARKER}\nSummary...` }), true);
+  assert.equal(isAppGeneratedComment({ bodyText: '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]\nPage link' }), true);
+  assert.equal(isAppGeneratedComment({ bodyText: '[INTERVIEW LOOP KIT — HUMAN DECISION AUDIT]\nEntry #1' }), true);
+  assert.equal(
+    isAppGeneratedComment({
+      bodyText: 'Interviewer: Dr. Hannah Sato\nI reviewed the [INTERVIEW LOOP KIT — DRAFT DECISION MEMO] and added concrete evidence.'
+    }),
+    false,
+    'Ordinary interviewer comments mentioning marker text mid-body must NOT be filtered out'
+  );
+});
+
+test('G3: Calibration splits trigger only across 2+ distinct interviewers (self-edits deduplicated to latest score)', () => {
+  const kit = generateInterviewKit({
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    jdText: CLINIC_JD_HTML,
+    issueKey: 'HIRE-CAL'
+  });
+
+  // Same interviewer updates their own score from 2/4 to 4/4 -> must NOT trigger a calibration split
+  const selfRevisedMemo = analyzeInterviewerFeedback({
+    kit,
+    comments: [
+      {
+        id: 'c1',
+        authorName: 'Dr. Hannah Sato',
+        bodyText: 'Interviewer: Dr. Hannah Sato\nSafety, Hygiene & Protocol Adherence (2/4): Initially missed checklist timing during rapid intake simulation.'
+      },
+      {
+        id: 'c2',
+        authorName: 'Dr. Hannah Sato',
+        bodyText: 'Interviewer: Dr. Hannah Sato\nSafety, Hygiene & Protocol Adherence (4/4): Walked through complete sanitization audit protocol and corrected earlier misunderstanding.'
+      }
+    ],
+    issueKey: 'HIRE-CAL'
+  });
+  assert.equal(selfRevisedMemo.calibrationGaps.length, 0, 'Same interviewer revising own score must not count as calibration split');
+  const safetyRow = selfRevisedMemo.evidenceTable.find((r) => r.competencyId === 'safety-hygiene-compliance');
+  assert.equal(safetyRow.scoreCount, 1);
+  assert.equal(safetyRow.averageScore, 4);
+
+  // Two distinct interviewers scoring 2/4 vs 4/4 -> MUST trigger calibration split
+  const splitMemo = analyzeInterviewerFeedback({
+    kit,
+    comments: [
+      {
+        id: 'c1',
+        authorName: 'Dr. Hannah Sato',
+        bodyText: 'Interviewer: Dr. Hannah Sato\nSafety, Hygiene & Protocol Adherence (2/4): Missed mid-day sanitization log twice during audit.'
+      },
+      {
+        id: 'c2',
+        authorName: 'Marcus Bennett',
+        bodyText: 'Interviewer: Marcus Bennett\nSafety, Hygiene & Protocol Adherence (4/4): Walked through full HIPAA escalation steps cleanly.'
+      }
+    ],
+    issueKey: 'HIRE-CAL'
+  });
+  assert.equal(splitMemo.calibrationGaps.length, 1);
+  assert.equal(splitMemo.calibrationGaps[0].interviewerCount, 2);
+});
+
+test('G3: evaluateApprovalGovernanceGate enforces decision allowlist, strict booleans, complete memo, truncation block, and evidence fingerprints', () => {
+  const dummyTable = [{ competencyId: 'c1', scoreCount: 1, averageScore: 4, status: 'Strong Evidence' }];
   const flaggedMemo = {
+    evidenceTable: dummyTable,
+    evidenceFingerprint: 'abc123',
+    commentsTruncated: false,
     biasRiskFlags: [{ category: 'Family', severity: 'HIGH' }],
     missingScores: [{ competencyId: 'c1' }],
     calibrationGaps: []
   };
 
+  // Invalid decision enum rejected
+  const invalidDec = evaluateApprovalGovernanceGate({
+    memo: flaggedMemo,
+    decision: 'AUTO_HIRE_NOW',
+    acknowledgeUnresolvedFlags: true
+  });
+  assert.equal(invalidDec.allowed, false);
+  assert.equal(invalidDec.invalidDecision, true);
+
+  // Non-boolean truthy string "true" rejected
+  const badBool = evaluateApprovalGovernanceGate({
+    memo: flaggedMemo,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: 'true'
+  });
+  assert.equal(badBool.allowed, false);
+  assert.equal(badBool.invalidAcknowledgementType, true);
+
+  // Missing or partial memo rejected (never defaults to 0 flags)
+  const missingMemo = evaluateApprovalGovernanceGate({
+    memo: null,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: false
+  });
+  assert.equal(missingMemo.allowed, false);
+  assert.equal(missingMemo.missingOrIncompleteMemo, true);
+
+  const partialMemo = evaluateApprovalGovernanceGate({
+    memo: { biasRiskFlags: [], missingScores: [], calibrationGaps: [] },
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: false
+  });
+  assert.equal(partialMemo.allowed, false);
+  assert.equal(partialMemo.missingOrIncompleteMemo, true);
+
+  // Truncated comment history blocks PROCEED_TO_OFFER even with acknowledgement
+  const truncatedMemo = {
+    evidenceTable: dummyTable,
+    commentsTruncated: true,
+    biasRiskFlags: [],
+    missingScores: [],
+    calibrationGaps: []
+  };
+  const truncBlocked = evaluateApprovalGovernanceGate({
+    memo: truncatedMemo,
+    decision: 'PROCEED_TO_OFFER',
+    acknowledgeUnresolvedFlags: true
+  });
+  assert.equal(truncBlocked.allowed, false);
+  assert.equal(truncBlocked.truncatedEvidence, true);
+
+  // Standard governance gate rules
   const blocked = evaluateApprovalGovernanceGate({
     memo: flaggedMemo,
     decision: 'PROCEED_TO_OFFER',
@@ -363,7 +526,13 @@ test('Improvement 4: evaluateApprovalGovernanceGate enforces explicit acknowledg
   assert.equal(ackAllowed.allowed, true);
   assert.equal(ackAllowed.acknowledged, true);
 
-  const cleanMemo = { biasRiskFlags: [], missingScores: [], calibrationGaps: [] };
+  const cleanMemo = {
+    evidenceTable: dummyTable,
+    commentsTruncated: false,
+    biasRiskFlags: [],
+    missingScores: [],
+    calibrationGaps: []
+  };
   const cleanAllowed = evaluateApprovalGovernanceGate({
     memo: cleanMemo,
     decision: 'PROCEED_TO_OFFER',
@@ -371,4 +540,28 @@ test('Improvement 4: evaluateApprovalGovernanceGate enforces explicit acknowledg
   });
   assert.equal(cleanAllowed.allowed, true);
   assert.equal(cleanAllowed.requiresAcknowledgement, false);
+
+  // Fingerprint & approval currency checks
+  const kit = generateInterviewKit({ roleTitle: 'Clinic Coordinator', jdText: CLINIC_JD_HTML, issueKey: 'HIRE-FP' });
+  const fp1 = computeEvidenceFingerprint({
+    kit,
+    comments: [{ id: '1', bodyText: 'Interviewer: A\nGood example of verifying EHR records.' }]
+  });
+  const fp2 = computeEvidenceFingerprint({
+    kit,
+    comments: [
+      { id: '1', bodyText: 'Interviewer: A\nGood example of verifying EHR records.' },
+      { id: '2', bodyText: 'Interviewer: B\nNew concern raised.' }
+    ]
+  });
+  assert.notEqual(fp1, fp2);
+  assert.equal(isApprovalCurrentForMemo({ approvedMemoFingerprint: fp1 }, { evidenceFingerprint: fp1 }), true);
+  assert.equal(isApprovalCurrentForMemo({ approvedMemoFingerprint: fp1 }, { evidenceFingerprint: fp2 }), false);
+  assert.equal(
+    isApprovalCurrentForMemo(
+      { approvedMemoFingerprint: fp1, trustLevel: 'UNVERIFIED_LEGACY_REFERENCE' },
+      { evidenceFingerprint: fp1 }
+    ),
+    false
+  );
 });

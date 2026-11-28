@@ -86,8 +86,9 @@ export const COMPETENCY_CATALOG = [
     name: 'Safety, Hygiene & Protocol Adherence',
     interviewerRole: 'Clinical / Room Lead',
     keywords: [
-      'safety', 'hygiene', 'sanitiz', 'infection', 'steril', 'hipaa', 'allergy',
-      'medication', 'incident log', 'licensing ratio', 'licensing', 'first aid',
+      'patient safety', 'child safety', 'toddler safety', 'allergy safety', 'medication safety',
+      'clinic safety', 'safety checklist', 'hygiene', 'sanitiz', 'infection', 'steril', 'hipaa',
+      'allergy', 'medication', 'incident log', 'licensing ratio', 'licensing', 'first aid',
       'cpr', 'hazard', 'emergency', 'check-in', 'pick-up', 'pickup', 'safeguarding'
     ],
     defaultSummary: 'Follows safety, privacy, sanitation, and regulatory protocols consistently even during busy rush periods.',
@@ -342,8 +343,8 @@ export const COMPETENCY_CATALOG = [
     interviewerRole: 'Marketing Lead / Growth Manager',
     keywords: [
       'marketing', 'campaign', 'seo', 'sem', 'content', 'social media', 'conversion',
-      'funnel', 'demand gen', 'brand', 'newsletter', 'google ads', 'meta ads', 'ga4',
-      'google analytics', 'copywriting', 'launch', 'lifecycle', 'attribution', 'webinar', 'growth'
+      'funnel', 'demand gen', 'brand', 'brand safety', 'newsletter', 'google ads', 'meta ads',
+      'ga4', 'google analytics', 'copywriting', 'launch', 'lifecycle', 'attribution', 'webinar', 'growth'
     ],
     defaultSummary: 'Plans and ships audience-grounded campaigns, measures funnel conversion rigorously, and iterates quickly on real performance data.',
     questions: [
@@ -416,7 +417,7 @@ export const COMPETENCY_CATALOG = [
     keywords: [
       'finance', 'accounting', 'budget', 'forecast', 'reconciliation', 'audit', 'invoice',
       'accounts payable', 'accounts receivable', 'quickbooks', 'netsuite', 'xero', 'tax',
-      'compliance', 'soc 2', 'gdpr', 'internal control', 'financial', 'payroll',
+      'compliance', 'soc 2', 'gdpr', 'data privacy', 'internal control', 'financial', 'payroll',
       'bookkeeping', 'p&l', 'expense', 'billing'
     ],
     defaultSummary: 'Maintains accurate reconciliations, clear audit trails, and practical financial/regulatory controls while explaining numbers plainly to non-finance teams.',

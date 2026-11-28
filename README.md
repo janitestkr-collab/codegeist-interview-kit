@@ -1,64 +1,56 @@
 # Interview Loop Kit (Atlassian Forge App)
 
-Structured interview kits and evidence-based hiring decision memos built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (Category: **Apps for Business Teams**; Bonus Tracks: **Best Agents — Rovo** and **Best App with Atlassian MCP (`rovo:mcp`)**).
+Structured interview kits, evidence-quality audits, and human-accountable hiring decision workflows built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (Category: **Apps for Business Teams**; Primary Bonus Track: **Best Agents — Rovo**; additional `rovo:mcp` + `SKILL.md` compatibility).
 
-- **Live Demo Video:** `<YOUTUBE_DEMO_URL>` *(local copy: `docs/demo.mp4`)*
-- **Forge Installation Link (for Judges — Jira & Confluence, Production v2.0.0):** [Install Interview Loop Kit](https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&product=jira&product=confluence)
-- **Source Repository:** `https://github.com/janitestkr-collab/codegeist-interview-kit` *(local repo prepared; publish when ready)*
-- **License:** [MIT](./LICENSE) · **Privacy Policy:** [PRIVACY.md](./PRIVACY.md) · **Changelog:** [CHANGELOG.md](./CHANGELOG.md) · **Third-Party Agent Skill:** [SKILL.md](./SKILL.md)
+- **Live Demo Video (existing v2.0.0 submission):** `https://youtu.be/ztC7sJyIpi4` *(refresh planned for final v3 release)*
+- **Forge Installation Link (Production v2.0.0, Jira & Confluence):** [Install Interview Loop Kit](https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&product=jira&product=confluence)
+- **Source Repository:** `https://github.com/janitestkr-collab/codegeist-interview-kit`
+- **License:** [MIT](./LICENSE) · **Privacy Policy:** [PRIVACY.md](./PRIVACY.md) · **Changelog:** [CHANGELOG.md](./CHANGELOG.md) · **MCP Skill Reference:** [SKILL.md](./SKILL.md)
 
 ---
 
 ## Why We Built It
 
-Small clinics (pediatric, dental, family care), childcare centres, and lean business teams hire without an enterprise ATS. They often improvise interview questions minutes before a call and debrief from vague notes (*"seemed nice"*, *"good energy"*, *"natural fit"*), which lets critical safety/protocol checks slip through, hides interviewer score disagreements, and risks accidental protected-characteristic questions.
+Small clinics (pediatric, dental, family care), childcare centres, and lean business teams often coordinate hiring directly in Confluence and Jira without a dedicated ATS. Ad-hoc interview questions and subjective debrief notes (*"seemed nice"*, *"good energy"*, *"natural fit"*) can let key job competencies go unscored, hide interviewer score disagreements, or lead to protected-characteristic commentary.
 
-## What It Does
+## What It Does (Development v3.0.0)
 
-1. **Confluence JD → Structured Interview Kit (`build-interview-kit`):**
-   - Reads a Confluence job description page (by ID, title, or linked `Confluence JD Page ID` in a Jira issue) or falls back to the Jira issue description.
-   - Generates **4 role-grounded competencies** with suggested interviewer owners, **2 STAR-style behavioural questions with follow-ups per competency**, a **1–4 anchored scoring rubric**, and **6 "Do Not Ask" protected-characteristics guardrails** with safe job-related alternatives.
-   - Persists the kit on the Jira hiring issue (`@forge/kvs` + Jira issue property `interview-loop-kit`).
-2. **Interviewer Feedback → Evidence Matrix & Draft Decision Memo (`analyze-candidate-feedback`):**
-   - Reads Jira candidate comments (ignoring previously posted app draft memos so re-runs stay idempotent).
-   - Groups concrete observable quotes by competency, flags **vague judgements without observable evidence** with coaching prompts, flags **missing competency scores**, catches **2+ point interviewer calibration splits**, and flags **protected-characteristic bias mentions**.
-   - Drafts a structured decision memo (`status: DRAFT_PENDING_HUMAN_APPROVAL`, `autoDecisionBlocked: true`). **Never auto-decides.**
-3. **Native Jira Issue Panel (`jira:issuePanel`, Forge UI Kit v12):**
-   - 3-tab Atlassian Design System panel (`1. Interview Kit`, `2. Evidence Table`, `3. Decision Memo & Approval`) with inline structured feedback entry and explicit human hiring manager approval recording reviewer `accountId`, UTC timestamp, and required rationale.
-4. **Rovo Agent (`Interview Kit Builder`) & Atlassian MCP (`rovo:mcp`):**
-   - **Rovo Agent (`interview-kit-builder`):** Launches directly from the Jira panel (`@forge/bridge` `rovo.open`) or Rovo Chat with confirmation-gated action execution.
-   - **Atlassian MCP (`interview-loop-mcp`):** Exposes `build-interview-kit`, `analyze-candidate-feedback`, and `get-interview-kit` via Forge's `rovo:mcp` module, paired with an open-source [SKILL.md](./SKILL.md) for third-party MCP agents.
-5. **Privacy & Runs on Atlassian:**
-   - Zero `permissions.external`, zero webtriggers, zero third-party LLM APIs. Verified **eligible for the Runs on Atlassian program** (`forge eligibility`, Production `v2.0.0`). See [PRIVACY.md](./PRIVACY.md).
-
----
-
-## Screenshots (Live Atlassian Cloud Verification — `Clinic Hiring Loop` / Production `v2.0.0`)
-
-| Jira Issue Panel Overview (`HIRE-1`) | Competency Evidence Matrix (`HIRE-1`) |
-| --- | --- |
-| ![Jira Issue Panel Overview](docs/screens/02-hire1-panel-overview.png) | ![Competency Evidence Matrix](docs/screens/05-hire1-evidence-table.png) |
-
-| Vague Feedback & Missing-Score Flags (`HIRE-1`) | Live Rovo Agent (`Interview Kit Builder` on `HIRE-2`) |
-| --- | --- |
-| ![Vague Feedback Flags](docs/screens/06-hire1-vague-flags.png) | ![Live Rovo Agent](docs/screens/11-rovo-agent-response.png) |
-
-| Human-in-the-Loop Approval (`HIRE-1`, No Auto-Decision) | 2-Point Calibration Split Detection (`HIRE-2`) |
-| --- | --- |
-| ![Human Approval Recorded](docs/screens/08-hire1-human-approved.png) | ![Calibration Split Detection](docs/screens/09-hire2-calibration-split.png) |
+1. **Dynamic JD Parsing, 12-Competency Business Catalog & Custom Competencies (`kitEngine.js`):**
+   - Reads a Confluence job description page (or Jira issue description) under the invoking user's permissions (`api.asUser()`).
+   - Selects 4 role-grounded competencies from a **12-competency catalog** spanning healthcare/childcare and general Business Teams (*Sales, Marketing, HR/People Ops, Finance/Compliance, Support/SLA, Stakeholder/Project*), prioritizing any user-authored `Custom Competencies` table or bullet list in the JD.
+   - Detects JD tools/standards and schedule requirements, attaches a distinct **JD-Anchored Probe** to each competency, generates 2 STAR behavioural questions with follow-ups, a 1–4 anchored scoring rubric, and a 6-category **Do Not Ask** reference guardrail table.
+2. **Evidence Matrix, Quality Flags & Version-Bound Draft Memo (`feedbackEngine.js`):**
+   - Paginates through Jira candidate comments (detecting truncation if limits are exceeded) and ignores canonical app-generated comments.
+   - Groups concrete observable quotes by competency, flags subjective clichés lacking observable evidence with coaching prompts, flags missing competency scores, detects 2+ point score splits across distinct interviewers, and flags protected-characteristic bias mentions.
+   - Computes a SHA-256 `evidenceFingerprint` over the kit and feedback comments so approvals bind strictly to reviewed evidence and automatically switch to **Re-Review Required** if feedback changes later.
+3. **Project Hiring Pipeline Hub (`jira:projectPage`) & 1-Click Demo Loader:**
+   - Displays project-level KPI cards (*Total Candidates*, *Kits Ready*, *Calibration Splits*, *Bias/Evidence Warnings*, *Human Reviewed*), candidate filtering, and score coverage progress bars.
+   - Includes a confirmation-modal-gated 1-click **Load Fictional Demo Loop** button (zero CLI/external calls) that idempotently seeds 3 fictional candidates (*Priya Nair* missing score, *Jordan Alvarez* 2/4 vs 4/4 calibration split, *Sam Rivera* high-severity bias mention) and recovers missing comments on partial reruns.
+4. **Bidirectional Jira ↔ Confluence Workflow (`confluence:contentAction` + Sub-tasks + Safe Publishing):**
+   - **Confluence Entry:** From any Confluence JD page (`••• → Apps → Start Hiring Loop in Jira`), creates a linked Jira candidate issue whose kit auto-initializes in Jira storage on first open (clean Jira-canonical boundary across separate product KVS installations).
+   - **Role-Based Interview Tasks:** 1-click idempotent creation of 4 Jira sub-tasks labeled with suggested interviewer roles (automatic `Task` + `Relates` link fallback with explicit link status reporting; Jira Assignee left for the team).
+   - **Explicit-Space Confluence Publishing:** Publishes Interview Kits and Draft/Approved/Re-Review Decision Briefs only into an explicitly selected Confluence space, verifying app ownership markers so unrelated manual pages are never overwritten.
+5. **Server-Enforced Human Governance & Atomic Audit Trail:**
+   - Auto-decisions are permanently disabled in the decision-recording flow.
+   - Server enforces caller authentication, Jira `edit + transition` (or project admin) permissions for hiring decisions, read-only verified signer identity (`/rest/api/3/myself`), strict decision allowlists, fresh-evidence fingerprint matching, and an explicit accountability checkbox before `PROCEED_TO_OFFER` when flags remain unresolved.
+   - Persists each decision under an atomic per-entry KVS key (`keyPolicy: 'FAIL_IF_EXISTS'`) with idempotency receipts and `kvs.transact()`, preventing lost writes under concurrent approvals while keeping Jira issue properties strictly non-PII.
+6. **Rovo Agent (`rovo:agent`), Atlassian MCP (`rovo:mcp` + `app.rovo`) & Runs on Atlassian:**
+   - Exposes `build-interview-kit`, `analyze-candidate-feedback`, and `get-interview-kit` to Rovo Agent and `rovo:mcp` (including `app.rovo` metadata for 2027-01-05 compliance).
+   - **Data Boundary:** The app makes zero direct calls to third-party APIs and stores app data in Forge KVS and Jira/Confluence (verified **Runs on Atlassian** eligible). Atlassian Rovo and any external MCP clients remain subject to their respective data-handling terms and plan/credit availability.
 
 ---
 
 ## Architecture
 
-- `manifest.yml` — Forge manifest (`nodejs24.x`, `jira:issuePanel`, `rovo:agent`, `rovo:mcp`, 3 `action` modules, zero external egress).
-- `src/domain/kitEngine.js` — Pure JD parser, workplace setting detector, competency & 1–4 rubric builder, and Do-Not-Ask guardrails.
-- `src/domain/feedbackEngine.js` — Pure evidence vs. vague-impression analyzer, bias-risk / missing-score / calibration-split detector, and human-approval-only memo formatter.
-- `src/services/atlassianService.js` — `@forge/api` (Jira REST API v3 + Confluence REST API v2) and `@forge/kvs` persistence layer.
-- `src/index.js` — Forge handlers for `panelHandler` (`@forge/resolver`) and shared Rovo/MCP actions.
-- `src/frontend/index.jsx` — Native UI Kit (`@forge/react` v12) Jira Issue Panel.
-- `scripts/seed-demo.mjs` — Idempotent fictional demo data seeder (1 Confluence JD page + 2 Jira candidate issues with 3 interviewer comments each; supports `--dry-run` and REST API mode).
-- `test/engines.test.mjs` & `test/resolvers.test.mjs` — Automated Node unit tests with mocked Forge APIs.
+- `manifest.yml` — Forge manifest (`nodejs24.x`, `jira:issuePanel`, `jira:projectPage`, `confluence:contentAction`, `rovo:agent`, `rovo:mcp`, `app.rovo`, 3 shared `action` modules, 7 minimal scopes, zero external egress).
+- `src/domain/kitEngine.js` — Pure 12-competency catalog, dynamic JD parser, Confluence Custom Competencies parser, and Do-Not-Ask reference table.
+- `src/domain/feedbackEngine.js` — Pure evidence vs. vague-impression analyzer, distinct-interviewer calibration split detector, SHA-256 evidence fingerprinting, and strict governance gate.
+- `src/domain/confluenceFormatter.js` — XML-escaped Confluence storage XHTML builders with ownership markers and PII minimization.
+- `src/domain/demoSeedData.js` — Shared 100% fictional 3-candidate demo dataset.
+- `src/services/atlassianService.js` — User-scoped (`api.asUser()`) Jira v3 & Confluence v2 client, `/rest/api/3/mypermissions` checks, paginated comment fetcher, atomic KVS audit storage (`FAIL_IF_EXISTS` + `transact()`), zero-PII issue property mirrors, and anti-overwrite Confluence publisher.
+- `src/index.js` — Auth-hardened Forge resolvers (`panelHandler`, `hubHandler`, `confluenceActionHandler`) and shared Rovo/MCP action handlers.
+- `src/frontend/` — Native UI Kit v12 frontends (`index.jsx`, `projectHub.jsx`, `confluenceAction.jsx`).
+- `test/engines.test.mjs` & `test/resolvers.test.mjs` — Automated Node unit tests covering domain engines, multi-role regressions, permission matrix, concurrent atomic approvals, stale-evidence blocking, anti-overwrite Confluence publishing, and split-KVS Jira↔Confluence continuity.
 
 ---
 
@@ -82,27 +74,22 @@ forge install --product Jira --site <your-site>.atlassian.net -e development --c
 forge install --product Confluence --site <your-site>.atlassian.net -e development --confirm-scopes --non-interactive
 ```
 
-### 3. Seed Fictional Demo Data
-```bash
-ATLASSIAN_SITE=https://<your-site>.atlassian.net \
-ATLASSIAN_EMAIL=you@example.com \
-ATLASSIAN_API_TOKEN=<your-api-token> \
-node scripts/seed-demo.mjs --project <JIRA_PROJECT_KEY>
-```
+### 3. Try It in 1 Click (No CLI Needed)
+Open any Jira project → click **Hiring Loop Hub** in the project navigation → click **Load Fictional Demo Loop** to seed 3 clearly labeled fictional candidates inside Jira (and optionally 1 Confluence JD page in your chosen space).
 
 ---
 
 ## Known Limits
 
-- Core kit generation and feedback analysis run deterministically inside Forge Node.js (zero external LLM APIs or paid services). This guarantees zero external egress and Runs on Atlassian eligibility, while mapping job descriptions onto 6 curated competency archetypes rather than arbitrary free-form LLM generation when Rovo Chat is not invoked.
-- Interactive Rovo Chat requires Rovo to be enabled on the target Atlassian Cloud site; on sites without Rovo, all kit, evidence, and human-approval workflows remain fully functional inside the Jira Issue Panel.
-- `rovo:mcp` passed Forge manifest validation, `forge lint`, deployment, and Jira/Confluence installation; live invocation from an external third-party MCP client has not yet been tested end-to-end.
+- Core kit generation and feedback analysis run deterministically inside Forge Node.js (zero external LLM APIs). Results reflect the verified 12-competency catalog, keyword/rule heuristics, and any user-authored `Custom Competencies` section; bias rules detect explicit protected-characteristic mentions rather than guaranteeing bias elimination or hiring outcome gains.
+- All core workflows (Issue Panel, Hiring Loop Hub, Confluence entry/publishing, role-based tasks, governance gate, atomic audit trail) work **without Rovo**. Interactive Rovo Chat availability and usage limits depend on the target Atlassian site's plan/credits.
+- `rovo:mcp` passes `forge lint`, deployment, and installation; live invocation from an external third-party MCP client has not been tested end-to-end.
 
 ---
 
 ## AI & Tooling Disclosure
 
-This project was planned, coded, tested, deployed, verified in the browser, and documented largely by AI agents (an Anthropic Claude coordinator and Google Gemini worker agents) running on the entrant's own computer under the entrant's accounts and standing instructions. The entrant decided to enter Codegeist 2026 and approved the Atlassian Forge developer terms within the free tier; the agents prepare the submission for the entrant's Devpost account. At runtime inside Atlassian Cloud, `Interview Kit Builder` uses Atlassian Rovo's built-in LLM orchestration to invoke our deterministic Node.js 24 Forge actions; no external AI APIs are called. All demo clinics, candidates, and interviewers are 100% fictional.
+This project was planned, coded, tested, deployed, verified, and documented largely by AI agents (Anthropic Claude coordinator, Google Gemini implementation worker, and OpenAI Codex independent auditor) running on the entrant's computer under the entrant's accounts and instructions. The entrant decided to enter Codegeist 2026 and approved the Atlassian Forge developer terms within the free tier. At runtime, the app makes zero external LLM calls; Atlassian Rovo orchestration runs natively inside Atlassian when invoked by a user. All demo organizations, candidates, and interviewers are 100% fictional.
 
 ## License
 

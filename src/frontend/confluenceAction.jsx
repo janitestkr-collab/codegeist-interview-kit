@@ -159,9 +159,9 @@ const ConfluenceActionApp = () => {
               <Stack space="space.075">
                 <Text>{createdResult.summary}</Text>
                 <Text size="small">
-                  Structured Interview Kit initialized ({createdResult.competencyCount} competencies)
+                  Linked Confluence JD Page ID {state?.page?.id || ''} ({createdResult.competencyCount} competencies detected; full kit auto-initializes in Jira storage when opened)
                   {createdResult.subtasksCreated > 0
-                    ? ` and ${createdResult.subtasksCreated} interviewer sub-task(s) assigned.`
+                    ? ` and ${createdResult.subtasksCreated} role-based interview task(s) created.`
                     : '.'}
                 </Text>
               </Stack>
@@ -247,14 +247,14 @@ const ConfluenceActionApp = () => {
 
                 <Checkbox
                   id="create-subtasks-checkbox"
-                  label="Also assign 4 competency interviewer sub-tasks in Jira right away"
+                  label="Also create 4 role-based interview sub-tasks in Jira right away (Jira Assignee left for your team)"
                   isChecked={createSubtasks}
                   onChange={(e) => setCreateSubtasks(Boolean(e?.target?.checked))}
                 />
 
                 <Inline space="space.100" shouldWrap>
                   <Button appearance="primary" isDisabled={busy} onClick={handleCreate}>
-                    {busy ? 'Creating Hiring Loop...' : 'Create Jira Candidate & Build Kit'}
+                    {busy ? 'Creating Hiring Loop...' : 'Create Jira Candidate Issue'}
                   </Button>
                   <Button appearance="subtle" isDisabled={busy} onClick={() => view.close()}>
                     Cancel
