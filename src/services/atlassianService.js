@@ -206,7 +206,7 @@ export async function getUserProjectPermissions(projectKey) {
  */
 export async function getJiraIssue(issueKey) {
   const res = await getUserApiClient().requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels,subtasks`,
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,status,project,issuetype,labels,subtasks,issuelinks`,
     { headers: { Accept: 'application/json' } }
   );
   if (!res.ok) {
@@ -214,6 +214,20 @@ export async function getJiraIssue(issueKey) {
     throw new Error(`Jira getIssue(${issueKey}) failed (${res.status}): ${body.slice(0, 300)}`);
   }
   const data = await res.json();
+  const linkedInterviewTasks = [];
+  for (const link of data.fields?.issuelinks || []) {
+    const target = link.outwardIssue || link.inwardIssue;
+    const summary = target?.fields?.summary || '';
+    if (target?.key && /^\[Interview\]/i.test(summary)) {
+      linkedInterviewTasks.push({
+        id: target.id,
+        key: target.key,
+        summary,
+        status: target.fields?.status?.name || 'To Do',
+        mode: 'linked-task'
+      });
+    }
+  }
   return {
     id: data.id,
     key: data.key,
@@ -230,7 +244,8 @@ export async function getJiraIssue(issueKey) {
       key: st.key,
       summary: st.fields?.summary || '',
       status: st.fields?.status?.name || 'To Do'
-    }))
+    })),
+    linkedInterviewTasks
   };
 }
 
@@ -257,12 +272,18 @@ export async function getJiraIssueCommentsPaginated(issueKey) {
     total = Number.isFinite(data.total) ? Number(data.total) : startAt + batch.length;
 
     for (const c of batch) {
+      const visibility = c.visibility && typeof c.visibility === 'object' ? c.visibility : null;
+      const isRestricted = Boolean(
+        visibility && (visibility.value || visibility.identifier || visibility.type)
+      );
       all.push({
         id: String(c.id),
         authorName: c.author?.displayName || 'Interviewer',
         authorAccountId: c.author?.accountId || '',
         created: c.created || '',
         updated: c.updated || c.created || '',
+        visibility,
+        isRestricted,
         bodyText: adfToPlainText(c.body).trim()
       });
     }
@@ -401,6 +422,45 @@ export async function loadDecisionMemo(issueKey) {
   return (await activeKvs.get(`memo:${issueKey}`)) || null;
 }
 
+export async function recordAppCreatedCommentId(issueKey, commentId) {
+  if (!issueKey || !commentId) return;
+  try {
+    const key = `app-comments:${issueKey}`;
+    const existing = await activeKvs.get(key);
+    const list = Array.isArray(existing) ? existing.map(String) : [];
+    const idStr = String(commentId);
+    if (!list.includes(idStr)) {
+      list.push(idStr);
+      // Keep most recent 200 app-created comment IDs
+      await activeKvs.set(key, list.slice(-200));
+    }
+  } catch {
+    // Non-fatal; canonical line-0 prefix remains fallback
+  }
+}
+
+export async function loadAppCreatedCommentIds(issueKey) {
+  try {
+    const existing = await activeKvs.get(`app-comments:${issueKey}`);
+    return new Set(Array.isArray(existing) ? existing.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export async function loadLegacyKitReference(issueKey) {
+  const prop = await getJiraIssueProperty(issueKey, ISSUE_PROP_KIT);
+  if (!prop || typeof prop !== 'object') return null;
+  return {
+    sourceType: prop.sourceType || prop.source?.type || 'jira-description',
+    sourceRef: prop.sourceRef || prop.source?.ref || issueKey,
+    roleTitle: prop.roleTitle || '',
+    workplaceSetting: prop.workplaceSetting || '',
+    generatedAt: prop.generatedAt || null,
+    schemaVersion: prop.schemaVersion || 1
+  };
+}
+
 function isKeyExistsConflict(err) {
   const msg = String(err?.message || err?.code || '');
   return (
@@ -411,9 +471,28 @@ function isKeyExistsConflict(err) {
   );
 }
 
+function computeApprovalRequestHash(entry) {
+  const canonical = JSON.stringify({
+    approverAccountId: String(entry?.approverAccountId || entry?.reviewerAccountId || ''),
+    decision: String(entry?.decision || ''),
+    rationale: String(entry?.rationale || '').trim(),
+    approvedMemoFingerprint: String(entry?.approvedMemoFingerprint || ''),
+    flagsExplicitlyAcknowledged: Boolean(entry?.flagsExplicitlyAcknowledged)
+  });
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+function formatApprovalEntryKey(issueKey, seq) {
+  return `approval-entry:${issueKey}:${String(seq).padStart(6, '0')}`;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Query all atomic per-entry KVS records under `approval-entry:<issueKey>:`
- * (paginating cursor if needed).
+ * Query ALL atomic per-entry KVS records under `approval-entry:<issueKey>:`
+ * (paginating until exhausted — no arbitrary 1,000-entry cap).
  */
 async function queryAtomicApprovalEntries(issueKey) {
   if (typeof activeKvs?.query !== 'function') {
@@ -423,7 +502,7 @@ async function queryAtomicApprovalEntries(issueKey) {
   const results = [];
   let cursor = null;
 
-  for (let page = 0; page < 20; page += 1) {
+  while (true) {
     let qb = activeKvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(50);
     if (cursor) {
       qb = qb.cursor(cursor);
@@ -441,52 +520,126 @@ async function queryAtomicApprovalEntries(issueKey) {
 }
 
 /**
- * Load verified, append-only human approval audit trail strictly from Forge KVS.
+ * Preserve any pre-v3 legacy Jira issue-property approval into restricted KVS
+ * (`legacy-approval-ref:<issueKey>`) BEFORE updating the Jira issue property.
+ * Uses FAIL_IF_EXISTS so the original legacy reference is preserved once and never lost.
+ */
+export async function preserveLegacyPropertyApprovalIfPresent(issueKey) {
+  const refKey = `legacy-approval-ref:${issueKey}`;
+  const alreadyPreserved = await activeKvs.get(refKey);
+  if (alreadyPreserved) return alreadyPreserved;
+
+  const prop = await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
+  if (!prop || !prop.decision) return null;
+  // schemaVersion >= 3 has no decision field; schemaVersion === 2 was v3.0.0 KVS-backed mirror
+  if (Number(prop.schemaVersion || 0) >= 2) return null;
+
+  const preserved = {
+    decision: String(prop.decision),
+    approvedAt: prop.approvedAt || null,
+    preservedAt: new Date().toISOString(),
+    trustLevel: 'UNVERIFIED_LEGACY_REFERENCE',
+    source: 'legacy-v2-jira-property',
+    hasLegacyReviewerMetadata: Boolean(prop.reviewerName || prop.reviewerAccountId),
+    legacyNote:
+      'Preserved from pre-v3 editable Jira issue property before v3 migration; shown separately from verified KVS audit entries.'
+  };
+  try {
+    await activeKvs.set(refKey, preserved, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return preserved;
+  } catch (err) {
+    if (isKeyExistsConflict(err)) {
+      return (await activeKvs.get(refKey)) || preserved;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Load verified & legacy KVS human approval audit trail strictly from Forge KVS.
  * Combines:
- *   1. Atomic per-entry keys (`approval-entry:<issueKey>:00000N`)
- *   2. Legacy KVS array (`approvalHistory:<issueKey>`) if present (zero data loss)
- *   3. Legacy single KVS pointer (`approval:<issueKey>`) if present and not already in list
+ *   1. Atomic per-entry keys (`approval-entry:<issueKey>:00000N`) via prefix query
+ *   2. Direct key probes from `approval-seq:<issueKey>` (and +1/+2 lookahead) to defeat
+ *      eventual consistency of `kvs.query()` and pointer commit failures
+ *   3. Legacy KVS array (`approvalHistory:<issueKey>`) & legacy single (`approval:<issueKey>`)
  *
- * NEVER promotes an editable Jira issue property into the verified audit trail.
+ * Preserves exact provenance: pre-v3 entries without fingerprints remain `LEGACY_PRE_V3_KVS`
+ * and are NEVER upgraded to `VERIFIED_KVS_AUDIT`. Mutable Jira properties are NEVER promoted.
  */
 export async function loadApprovalHistory(issueKey) {
-  const [atomicEntries, legacyArray, legacySingle] = await Promise.all([
+  const [atomicEntries, seqMeta, legacyArray, legacySingle] = await Promise.all([
     queryAtomicApprovalEntries(issueKey),
+    activeKvs.get(`approval-seq:${issueKey}`),
     activeKvs.get(`approvalHistory:${issueKey}`),
     activeKvs.get(`approval:${issueKey}`)
   ]);
 
   const byId = new Map();
-  const addEntry = (raw, fallbackSeq) => {
+  const addEntry = (raw, fallbackSeq, defaultTrust = 'LEGACY_PRE_V3_KVS') => {
     if (!raw || !raw.decision) return;
     const seq = Number(raw.sequence) || fallbackSeq;
     const entryId = raw.entryId || `legacy-${seq}-${raw.approvedAt || 'unknown'}`;
+    // Pre-v3 records lacking approvedMemoFingerprint or marked migratedFromLegacy must keep legacy trust
+    const isPreV3Legacy =
+      Boolean(raw.migratedFromLegacy) ||
+      Boolean(raw.migratedFromLegacyKvs) ||
+      !raw.approvedMemoFingerprint;
+    const trustLevel = isPreV3Legacy
+      ? 'LEGACY_PRE_V3_KVS'
+      : raw.trustLevel || defaultTrust;
+
     if (!byId.has(entryId)) {
       byId.set(entryId, {
         ...raw,
         entryId,
         sequence: seq,
-        trustLevel: raw.trustLevel || 'VERIFIED_KVS_AUDIT'
+        trustLevel
       });
     }
   };
 
   if (Array.isArray(legacyArray)) {
-    legacyArray.forEach((entry, idx) => addEntry(entry, idx + 1));
+    legacyArray.forEach((entry, idx) => addEntry(entry, idx + 1, 'LEGACY_PRE_V3_KVS'));
   }
   if (legacySingle && legacySingle.decision) {
-    // Only add legacy single KVS record if no identical entryId already loaded
     const existsAlready =
       (legacySingle.entryId && byId.has(legacySingle.entryId)) ||
       [...byId.values()].some(
         (e) => e.approvedAt === legacySingle.approvedAt && e.decision === legacySingle.decision
       );
     if (!existsAlready) {
-      addEntry({ ...legacySingle, migratedFromLegacyKvs: true }, 1);
+      const hasV3Fp = Boolean(legacySingle.approvedMemoFingerprint && legacySingle.entryId);
+      addEntry(
+        hasV3Fp ? legacySingle : { ...legacySingle, migratedFromLegacyKvs: true },
+        Number(legacySingle.sequence) || 1,
+        hasV3Fp ? 'VERIFIED_KVS_AUDIT' : 'LEGACY_PRE_V3_KVS'
+      );
     }
   }
   for (const entry of atomicEntries) {
-    addEntry(entry, byId.size + 1);
+    addEntry(entry, byId.size + 1, 'VERIFIED_KVS_AUDIT');
+  }
+
+  // Eventual-consistency & pointer-failure defense: probe direct entry keys sequentially
+  // around seqMeta.latestSequence and current max so newly written entries are ALWAYS visible immediately.
+  let maxKnownSeq = Math.max(
+    Number(seqMeta?.latestSequence) || 0,
+    Number(legacySingle?.sequence) || 0,
+    ...[...byId.values()].map((e) => Number(e.sequence) || 0),
+    0
+  );
+  // Check any missing slots up to maxKnownSeq and probe forward while sequential keys exist
+  const probeLimit = Math.min(maxKnownSeq + 5, maxKnownSeq + 20);
+  for (let s = 1; s <= probeLimit; s += 1) {
+    const alreadyLoaded = [...byId.values()].some((e) => e.sequence === s);
+    if (alreadyLoaded && s <= maxKnownSeq) continue;
+    const direct = await activeKvs.get(formatApprovalEntryKey(issueKey, s));
+    if (direct && direct.decision) {
+      addEntry(direct, s, 'VERIFIED_KVS_AUDIT');
+      if (s > maxKnownSeq) maxKnownSeq = s;
+    } else if (s > maxKnownSeq) {
+      break;
+    }
   }
 
   return [...byId.values()].sort((a, b) => {
@@ -496,8 +649,7 @@ export async function loadApprovalHistory(issueKey) {
 }
 
 /**
- * Load the latest verified KVS approval (self-healing: prefers highest-sequence entry from
- * atomic audit history if `approval:<issueKey>` ever lags behind a partial failure).
+ * Load the latest KVS approval deterministically by highest sequence (never reverses on stale pointers).
  */
 export async function loadHumanApproval(issueKey) {
   const history = await loadApprovalHistory(issueKey);
@@ -508,59 +660,188 @@ export async function loadHumanApproval(issueKey) {
 }
 
 /**
- * Read any legacy Jira issue-property approval mirror when KVS has no verified record.
- * Returned explicitly tagged UNVERIFIED_LEGACY_REFERENCE — never treated as authoritative.
+ * Read any preserved or live legacy v2 Jira issue-property approval reference.
+ * Returned explicitly tagged UNVERIFIED_LEGACY_REFERENCE — never promoted into verified KVS history.
  */
 export async function loadLegacyUnverifiedApproval(issueKey) {
+  const preserved = await activeKvs.get(`legacy-approval-ref:${issueKey}`);
+  if (preserved && preserved.decision) {
+    return preserved;
+  }
   const prop = await getJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL);
-  if (!prop || !prop.decision) return null;
+  if (!prop || !prop.decision || Number(prop.schemaVersion || 0) >= 2) return null;
   return {
-    ...prop,
+    decision: String(prop.decision),
+    approvedAt: prop.approvedAt || null,
     trustLevel: 'UNVERIFIED_LEGACY_REFERENCE',
-    source: 'legacy-jira-property'
+    source: 'legacy-v2-jira-property',
+    hasLegacyReviewerMetadata: Boolean(prop.reviewerName || prop.reviewerAccountId)
   };
 }
 
 /**
- * Atomically append a new human hiring decision to Forge KVS using:
- * 1. Idempotency key (`approval-idem:<issueKey>:<idempotencyKey>`) so retries never duplicate.
- * 2. Per-entry immutable key (`approval-entry:<issueKey>:00000N`) with `keyPolicy: 'FAIL_IF_EXISTS'`
- *    retry loop so concurrent approvals NEVER overwrite each other.
- * 3. `kvs.transact()` to commit latest pointer + idempotency receipt atomically.
- * 4. Minimal zero-PII Jira issue property mirror (no real name, no rationale text), reporting mirror status.
+ * Atomically append a new human hiring decision to Forge KVS with strict idempotency:
+ * 1. Reservation-first idempotency claim (`approval-idem:<issueKey>:<idempotencyKey>`) using
+ *    `keyPolicy: 'FAIL_IF_EXISTS'` bound to `requestHash` (signer + decision + rationale + fingerprint).
+ *    Guarantees concurrent identical requests AND retries after partial commit failures NEVER create duplicates.
+ * 2. Preserves any legacy v2 Jira issue-property approval into `legacy-approval-ref:<issueKey>` AND
+ *    backfills any legacy single KVS `approval:<issueKey>` into `000001` before mutating pointers.
+ * 3. Allocates a unique monotonic sequence slot (`approval-entry:<issueKey>:00000N`) via `FAIL_IF_EXISTS`.
+ * 4. Commits `idemKey` (COMMITTED) + monotonic `approval-seq:<issueKey>` + `approval:<issueKey>` via `kvs.transact()`.
+ * 5. Writes a ZERO-PII, ZERO-VERDICT Jira issue property (`schemaVersion: 3`).
  */
 export async function appendHumanApproval(issueKey, approvalEntry, { idempotencyKey = '' } = {}) {
   const normalizedIdem = String(idempotencyKey || '').trim() || crypto.randomUUID();
   const idemKey = `approval-idem:${issueKey}:${normalizedIdem}`;
+  const requestHash = computeApprovalRequestHash(approvalEntry);
 
-  // 1. Check idempotency receipt first — safe retry returns the exact prior entry
-  const existingReceipt = await activeKvs.get(idemKey);
-  if (existingReceipt?.entryKey) {
-    const existingEntry = await activeKvs.get(existingReceipt.entryKey);
-    if (existingEntry) {
-      const history = await loadApprovalHistory(issueKey);
+  const commitIdemAndPointers = async (entryKey, entry) => {
+    let pointerCommitWarning = null;
+    try {
+      const [currentSeqMeta, currentLatest] = await Promise.all([
+        activeKvs.get(`approval-seq:${issueKey}`),
+        activeKvs.get(`approval:${issueKey}`)
+      ]);
+      const highestSeq = Math.max(
+        Number(currentSeqMeta?.latestSequence) || 0,
+        Number(currentLatest?.sequence) || 0,
+        entry.sequence
+      );
+      const shouldUpdateLatest = entry.sequence >= highestSeq;
+      const committedReceipt = {
+        state: 'COMMITTED',
+        requestHash,
+        approverAccountId: entry.approverAccountId || entry.reviewerAccountId || '',
+        entryKey,
+        entryId: entry.entryId,
+        sequence: entry.sequence,
+        committedAt: new Date().toISOString()
+      };
+      const nextSeqMeta = {
+        latestSequence: highestSeq,
+        latestEntryKey: shouldUpdateLatest ? entryKey : currentSeqMeta?.latestEntryKey || entryKey,
+        updatedAt: new Date().toISOString()
+      };
+
+      if (typeof activeKvs.transact === 'function') {
+        const tx = activeKvs.transact().set(idemKey, committedReceipt).set(`approval-seq:${issueKey}`, nextSeqMeta);
+        if (shouldUpdateLatest) {
+          tx.set(`approval:${issueKey}`, entry);
+        }
+        await tx.execute();
+      } else {
+        await activeKvs.set(idemKey, committedReceipt);
+        await activeKvs.set(`approval-seq:${issueKey}`, nextSeqMeta);
+        if (shouldUpdateLatest) {
+          await activeKvs.set(`approval:${issueKey}`, entry);
+        }
+      }
+    } catch (err) {
+      pointerCommitWarning = `Latest pointer sync warning (entry durably saved): ${err.message}`;
+    }
+    return pointerCommitWarning;
+  };
+
+  // 1. Reservation-first atomic idempotency claim
+  const pendingClaim = {
+    state: 'PENDING',
+    requestHash,
+    approverAccountId: approvalEntry.approverAccountId || approvalEntry.reviewerAccountId || '',
+    createdAt: new Date().toISOString(),
+    entryKey: null,
+    entryId: null,
+    sequence: null
+  };
+
+  let ownsClaim = false;
+  try {
+    await activeKvs.set(idemKey, pendingClaim, { keyPolicy: 'FAIL_IF_EXISTS' });
+    ownsClaim = true;
+  } catch (err) {
+    if (!isKeyExistsConflict(err)) {
+      throw err;
+    }
+    // Another request (concurrent or prior partial-failure retry) already claimed this idempotencyKey!
+    for (let waitAttempt = 0; waitAttempt < 8; waitAttempt += 1) {
+      const existingClaim = await activeKvs.get(idemKey);
+      if (existingClaim && existingClaim.requestHash && existingClaim.requestHash !== requestHash) {
+        throw new Error(
+          'Idempotency key conflict: this request key was already used with a different decision, signer, or evidence fingerprint.'
+        );
+      }
+      if (existingClaim?.state === 'COMMITTED' && existingClaim.entryKey) {
+        const existingEntry = await activeKvs.get(existingClaim.entryKey);
+        if (existingEntry) {
+          const history = await loadApprovalHistory(issueKey);
+          return {
+            approval: existingEntry,
+            history,
+            idempotentReplay: true,
+            pointerCommitWarning: null,
+            mirrorStatus: { ok: true, skippedReplay: true }
+          };
+        }
+      }
+
+      // Check whether the winning writer already persisted the entry (even if its transact() failed!)
+      const historyNow = await loadApprovalHistory(issueKey);
+      const matchedEntry = historyNow.find((e) => e.idempotencyKey === normalizedIdem);
+      if (matchedEntry) {
+        const matchedKey = formatApprovalEntryKey(issueKey, matchedEntry.sequence);
+        const repairWarning = await commitIdemAndPointers(matchedKey, matchedEntry);
+        const repairedHistory = await loadApprovalHistory(issueKey);
+        return {
+          approval: matchedEntry,
+          history: repairedHistory,
+          idempotentReplay: true,
+          pointerCommitWarning: repairWarning,
+          mirrorStatus: { ok: true, skippedReplay: true }
+        };
+      }
+
+      // Briefly yield so an in-flight concurrent winner can finish its FAIL_IF_EXISTS entry write
+      if (waitAttempt < 7) {
+        await sleepMs(15);
+      }
+    }
+
+    // Re-check once more; if still no entry exists at all, recover the orphaned PENDING claim
+    const finalCheckHistory = await loadApprovalHistory(issueKey);
+    const matchedAfterWait = finalCheckHistory.find((e) => e.idempotencyKey === normalizedIdem);
+    if (matchedAfterWait) {
+      const matchedKey = formatApprovalEntryKey(issueKey, matchedAfterWait.sequence);
+      const repairWarning = await commitIdemAndPointers(matchedKey, matchedAfterWait);
       return {
-        approval: existingEntry,
-        history,
+        approval: matchedAfterWait,
+        history: await loadApprovalHistory(issueKey),
         idempotentReplay: true,
+        pointerCommitWarning: repairWarning,
         mirrorStatus: { ok: true, skippedReplay: true }
       };
     }
+    ownsClaim = true;
   }
 
-  // 1b. Preserve any pre-atomic legacy single KVS record (`approval:<issueKey>`) into an immutable
-  //     `approval-entry:<issueKey>:000001` slot BEFORE overwriting the `approval:<issueKey>` pointer.
+  if (!ownsClaim) {
+    throw new Error('Could not establish idempotency ownership for approval request.');
+  }
+
+  // 2a. Preserve any legacy v2 Jira issue-property approval in restricted KVS BEFORE touching Jira property
+  await preserveLegacyPropertyApprovalIfPresent(issueKey);
+
+  // 2b. Preserve any pre-atomic legacy single KVS record (`approval:<issueKey>`) into `000001`
   const preExistingSingle = await activeKvs.get(`approval:${issueKey}`);
   if (preExistingSingle && preExistingSingle.decision) {
     const legacySeq = Number(preExistingSingle.sequence) || 1;
-    const legacyKey = `approval-entry:${issueKey}:${String(legacySeq).padStart(6, '0')}`;
+    const legacyKey = formatApprovalEntryKey(issueKey, legacySeq);
     const alreadyMigrated = await activeKvs.get(legacyKey);
     if (!alreadyMigrated) {
+      const hasV3Fp = Boolean(preExistingSingle.approvedMemoFingerprint && preExistingSingle.entryId);
       const preservedLegacy = {
         entryId: preExistingSingle.entryId || `legacy-${legacySeq}-${preExistingSingle.approvedAt || 'unknown'}`,
         sequence: legacySeq,
-        trustLevel: preExistingSingle.trustLevel || 'VERIFIED_KVS_AUDIT',
-        migratedFromLegacyKvs: true,
+        trustLevel: hasV3Fp ? 'VERIFIED_KVS_AUDIT' : 'LEGACY_PRE_V3_KVS',
+        ...(hasV3Fp ? {} : { migratedFromLegacyKvs: true }),
         ...preExistingSingle
       };
       try {
@@ -573,19 +854,26 @@ export async function appendHumanApproval(issueKey, approvalEntry, { idempotency
     }
   }
 
-  // 2. Claim the next monotonic sequence slot atomically with FAIL_IF_EXISTS
+  // 3. Claim the next monotonic sequence slot atomically with FAIL_IF_EXISTS
   let claimedEntry = null;
   let claimedKey = null;
 
   for (let attempt = 0; attempt < MAX_ALLOCATION_RETRIES; attempt += 1) {
-    const currentHistory = await loadApprovalHistory(issueKey);
-    const maxSeq = currentHistory.reduce((m, e) => Math.max(m, Number(e.sequence) || 0), 0);
+    const [currentHistory, seqMeta] = await Promise.all([
+      loadApprovalHistory(issueKey),
+      activeKvs.get(`approval-seq:${issueKey}`)
+    ]);
+    const maxSeq = Math.max(
+      Number(seqMeta?.latestSequence) || 0,
+      currentHistory.reduce((m, e) => Math.max(m, Number(e.sequence) || 0), 0)
+    );
     const nextSeq = maxSeq + 1;
-    const entryKey = `approval-entry:${issueKey}:${String(nextSeq).padStart(6, '0')}`;
+    const entryKey = formatApprovalEntryKey(issueKey, nextSeq);
     const candidateEntry = {
       entryId: `apr-${nextSeq}-${crypto.randomUUID().slice(0, 8)}`,
       sequence: nextSeq,
       idempotencyKey: normalizedIdem,
+      requestHash,
       trustLevel: 'VERIFIED_KVS_AUDIT',
       ...approvalEntry
     };
@@ -597,7 +885,6 @@ export async function appendHumanApproval(issueKey, approvalEntry, { idempotency
       break;
     } catch (err) {
       if (isKeyExistsConflict(err)) {
-        // Concurrent writer claimed this sequence number; loop and claim next sequence
         continue;
       }
       throw err;
@@ -608,49 +895,20 @@ export async function appendHumanApproval(issueKey, approvalEntry, { idempotency
     throw new Error('Could not allocate an atomic approval sequence slot after maximum retries due to high concurrency.');
   }
 
-  // 3. Commit idempotency receipt and monotonic latest-approval pointer atomically
-  let pointerCommitWarning = null;
-  try {
-    const currentLatest = await activeKvs.get(`approval:${issueKey}`);
-    const shouldUpdateLatest = !currentLatest || claimedEntry.sequence >= (Number(currentLatest.sequence) || 0);
-    const receipt = {
-      entryKey: claimedKey,
-      entryId: claimedEntry.entryId,
-      sequence: claimedEntry.sequence,
-      committedAt: new Date().toISOString()
-    };
-
-    if (typeof activeKvs.transact === 'function') {
-      const tx = activeKvs.transact().set(idemKey, receipt);
-      if (shouldUpdateLatest) {
-        tx.set(`approval:${issueKey}`, claimedEntry);
-      }
-      await tx.execute();
-    } else {
-      await activeKvs.set(idemKey, receipt);
-      if (shouldUpdateLatest) {
-        await activeKvs.set(`approval:${issueKey}`, claimedEntry);
-      }
-    }
-  } catch (err) {
-    // Entry is already durably committed under approval-entry:<issueKey>:NNNNNN;
-    // loadApprovalHistory / loadHumanApproval self-heal by scanning atomic entries.
-    pointerCommitWarning = `Latest pointer sync warning (entry durably saved): ${err.message}`;
-  }
+  // 4. Commit idempotency receipt + monotonic sequence meta + latest pointer atomically
+  const pointerCommitWarning = await commitIdemAndPointers(claimedKey, claimedEntry);
 
   const finalHistory = await loadApprovalHistory(issueKey);
   const latestEntry = finalHistory[finalHistory.length - 1] || claimedEntry;
 
-  // 4. Minimal ZERO-PII Jira issue property mirror (accountId + decision + fingerprint only; NO real name, NO rationale)
+  // 5. Minimal ZERO-PII, ZERO-VERDICT Jira issue property mirror (schemaVersion 3:
+  //    NO approverAccountId, NO reviewerName, NO hiring decision verdict, NO rationale)
   const minimalMirror = {
-    schemaVersion: 2,
-    entryId: latestEntry.entryId,
+    schemaVersion: 3,
+    hasHumanReview: true,
     sequence: latestEntry.sequence,
-    decision: latestEntry.decision,
-    approverAccountId: latestEntry.approverAccountId || latestEntry.reviewerAccountId,
     approvedAt: latestEntry.approvedAt,
     approvedMemoFingerprint: latestEntry.approvedMemoFingerprint || null,
-    flagsExplicitlyAcknowledged: Boolean(latestEntry.flagsExplicitlyAcknowledged),
     historyCount: finalHistory.length
   };
   const mirrorStatus = await setJiraIssueProperty(issueKey, ISSUE_PROP_APPROVAL, minimalMirror);
@@ -703,13 +961,16 @@ export async function getConfluencePageById(pageId) {
   );
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Confluence getPage(${pageId}) failed (${res.status}): ${body.slice(0, 300)}`);
+    const err = new Error(`Confluence getPage(${pageId}) failed (${res.status}): ${body.slice(0, 300)}`);
+    err.status = res.status;
+    throw err;
   }
   const page = await res.json();
   return {
     id: String(page.id),
     title: page.title || `Page ${pageId}`,
     spaceId: page.spaceId ? String(page.spaceId) : '',
+    parentId: page.parentId ? String(page.parentId) : null,
     versionNumber: Number(page.version?.number || 1),
     webUrlPath: buildConfluenceWebPath(page),
     bodyStorage: page.body?.storage?.value || ''
@@ -762,7 +1023,19 @@ export async function listConfluenceSpaces() {
   }));
 }
 
-export async function createConfluencePage({ spaceId, title, htmlBody }) {
+export async function createConfluencePage({ spaceId, parentId = null, title, htmlBody }) {
+  const payload = {
+    spaceId: String(spaceId),
+    status: 'current',
+    title,
+    body: {
+      representation: 'storage',
+      value: htmlBody
+    }
+  };
+  if (parentId && String(parentId).trim()) {
+    payload.parentId = String(parentId).trim();
+  }
   const res = await getUserApiClient().requestConfluence(
     route`/wiki/api/v2/pages`,
     {
@@ -771,15 +1044,7 @@ export async function createConfluencePage({ spaceId, title, htmlBody }) {
         Accept: 'application/json',
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        spaceId: String(spaceId),
-        status: 'current',
-        title,
-        body: {
-          representation: 'storage',
-          value: htmlBody
-        }
-      })
+      body: JSON.stringify(payload)
     }
   );
   if (!res.ok) {
@@ -793,6 +1058,7 @@ export async function createConfluencePage({ spaceId, title, htmlBody }) {
     id: String(page.id),
     title: page.title,
     spaceId: String(page.spaceId),
+    parentId: page.parentId ? String(page.parentId) : null,
     versionNumber: Number(page.version?.number || 1),
     webUrlPath: buildConfluenceWebPath(page)
   };
@@ -847,6 +1113,7 @@ export async function updateConfluencePage({ pageId, spaceId, title, htmlBody, v
  */
 export async function publishAppOwnedConfluencePage({
   spaceId,
+  parentId = null,
   title,
   htmlBody,
   existingPageId = null,
@@ -858,12 +1125,36 @@ export async function publishAppOwnedConfluencePage({
     throw new Error('An explicit target Confluence space must be selected before publishing.');
   }
 
+  // If a parent page is specified, verify caller can access it AND it belongs to targetSpaceId
+  const normalizedParentId = parentId ? String(parentId).trim() : '';
+  if (normalizedParentId) {
+    const parentPage = await getConfluencePageById(normalizedParentId);
+    if (String(parentPage.spaceId) !== targetSpaceId) {
+      throw new Error(
+        `Selected parent Confluence page (${normalizedParentId}) does not belong to target space ${targetSpaceId}.`
+      );
+    }
+  }
+
   if (existingPageId && expectedOwnershipMarker) {
+    let existing = null;
     try {
-      const existing = await getConfluencePageById(existingPageId);
+      existing = await getConfluencePageById(existingPageId);
+    } catch (err) {
+      // ONLY fall through to create a new page if the prior page was deleted (404).
+      // If the prior restricted page returned 403/5xx, STOP immediately so we never create a new unrestricted root page!
+      if (err?.status !== 404) {
+        throw new Error(
+          `Cannot safely update existing Confluence page ${existingPageId} (${err.message}). Aborted without creating a new root page so existing page restrictions are preserved.`
+        );
+      }
+    }
+
+    if (existing) {
       const sameSpace = String(existing.spaceId) === targetSpaceId;
       const ownedByThisIssue = String(existing.bodyStorage || '').includes(expectedOwnershipMarker);
       if (sameSpace && ownedByThisIssue) {
+        // Fail closed on update errors — NEVER silently create a new unrestricted root page if PUT fails!
         const updated = await updateConfluencePage({
           pageId: existing.id,
           spaceId: targetSpaceId,
@@ -874,21 +1165,27 @@ export async function publishAppOwnedConfluencePage({
         });
         return { ...updated, created: false, updated: true };
       }
-    } catch {
-      // Existing page missing, deleted, or caller cannot view it -> fall through to create new
     }
   }
 
   try {
-    const created = await createConfluencePage({ spaceId: targetSpaceId, title, htmlBody });
+    const created = await createConfluencePage({
+      spaceId: targetSpaceId,
+      parentId: normalizedParentId || null,
+      title,
+      htmlBody
+    });
     return { ...created, created: true, updated: false };
   } catch (err) {
-    // If an unrelated manual page already holds the exact same title in this space,
-    // never overwrite it — create a disambiguated page title instead.
     if (err.status === 400 || /already\s+exists|title/i.test(err.message)) {
       const suffix = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
       const uniqueTitle = `${title.slice(0, 220)} [${suffix}]`;
-      const created = await createConfluencePage({ spaceId: targetSpaceId, title: uniqueTitle, htmlBody });
+      const created = await createConfluencePage({
+        spaceId: targetSpaceId,
+        parentId: normalizedParentId || null,
+        title: uniqueTitle,
+        htmlBody
+      });
       return { ...created, created: true, updated: false, disambiguatedTitle: true };
     }
     throw err;

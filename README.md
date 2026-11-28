@@ -13,27 +13,27 @@ Structured interview kits, evidence-quality audits, and human-accountable hiring
 
 Small clinics (pediatric, dental, family care), childcare centres, and lean business teams often coordinate hiring directly in Confluence and Jira without a dedicated ATS. Ad-hoc interview questions and subjective debrief notes (*"seemed nice"*, *"good energy"*, *"natural fit"*) can let key job competencies go unscored, hide interviewer score disagreements, or lead to protected-characteristic commentary.
 
-## What It Does (Development v3.0.0)
+## What It Does (Development v3.1.0)
 
 1. **Dynamic JD Parsing, 12-Competency Business Catalog & Custom Competencies (`kitEngine.js`):**
-   - Reads a Confluence job description page (or Jira issue description) under the invoking user's permissions (`api.asUser()`).
+   - Reads a Confluence job description page (or Jira issue description) under the invoking user's permissions (`api.asUser()`) and re-verifies Confluence JD read access on read so users without source page access cannot view cached JD derivatives.
    - Selects 4 role-grounded competencies from a **12-competency catalog** spanning healthcare/childcare and general Business Teams (*Sales, Marketing, HR/People Ops, Finance/Compliance, Support/SLA, Stakeholder/Project*), prioritizing any user-authored `Custom Competencies` table or bullet list in the JD.
    - Detects JD tools/standards and schedule requirements, attaches a distinct **JD-Anchored Probe** to each competency, generates 2 STAR behavioural questions with follow-ups, a 1–4 anchored scoring rubric, and a 6-category **Do Not Ask** reference guardrail table.
 2. **Evidence Matrix, Quality Flags & Version-Bound Draft Memo (`feedbackEngine.js`):**
-   - Paginates through Jira candidate comments (detecting truncation if limits are exceeded) and ignores canonical app-generated comments.
-   - Groups concrete observable quotes by competency, flags subjective clichés lacking observable evidence with coaching prompts, flags missing competency scores, detects 2+ point score splits across distinct interviewers, and flags protected-characteristic bias mentions.
-   - Computes a SHA-256 `evidenceFingerprint` over the kit and feedback comments so approvals bind strictly to reviewed evidence and automatically switch to **Re-Review Required** if feedback changes later.
+   - Paginates through Jira candidate comments (up to 500 comments, blocking `PROCEED_TO_OFFER` when truncated), excludes role/group-restricted Jira comments (`comment.visibility`) from shared memos/exports to preserve Jira visibility boundaries, and tracks app-created comment IDs (with canonical line-0 fallback).
+   - Groups concrete observable quotes by competency, flags subjective clichés lacking observable evidence with coaching prompts, flags missing competency scores, detects 2+ point score splits across distinct interviewers, and flags explicit protected-characteristic mentions.
+   - Computes a SHA-256 `evidenceFingerprint` over the kit and unrestricted feedback comments so approvals bind strictly to reviewed evidence and **every surface** (Issue Panel, Hiring Loop Hub, `get-interview-kit` action, and Confluence Decision Briefs) immediately flips to **Re-Review Required** if feedback changes later.
 3. **Project Hiring Pipeline Hub (`jira:projectPage`) & 1-Click Demo Loader:**
-   - Displays project-level KPI cards (*Total Candidates*, *Kits Ready*, *Calibration Splits*, *Bias/Evidence Warnings*, *Human Reviewed*), candidate filtering, and score coverage progress bars.
+   - Displays project-level KPI cards (*Total Candidates*, *Kits Ready*, *Calibration Splits*, *Bias/Evidence Warnings*, *Human Reviewed*), live evidence freshness checks, non-hiring issue filtering, and score coverage progress bars.
    - Includes a confirmation-modal-gated 1-click **Load Fictional Demo Loop** button (zero CLI/external calls) that idempotently seeds 3 fictional candidates (*Priya Nair* missing score, *Jordan Alvarez* 2/4 vs 4/4 calibration split, *Sam Rivera* high-severity bias mention) and recovers missing comments on partial reruns.
-4. **Bidirectional Jira ↔ Confluence Workflow (`confluence:contentAction` + Sub-tasks + Safe Publishing):**
+4. **Bidirectional Jira ↔ Confluence Workflow (`confluence:contentAction` + Tasks + Safe Publishing):**
    - **Confluence Entry:** From any Confluence JD page (`••• → Apps → Start Hiring Loop in Jira`), creates a linked Jira candidate issue whose kit auto-initializes in Jira storage on first open (clean Jira-canonical boundary across separate product KVS installations).
-   - **Role-Based Interview Tasks:** 1-click idempotent creation of 4 Jira sub-tasks labeled with suggested interviewer roles (automatic `Task` + `Relates` link fallback with explicit link status reporting; Jira Assignee left for the team).
-   - **Explicit-Space Confluence Publishing:** Publishes Interview Kits and Draft/Approved/Re-Review Decision Briefs only into an explicitly selected Confluence space, verifying app ownership markers so unrelated manual pages are never overwritten.
+   - **Role-Based Interview Tasks:** 1-click idempotent creation of 4 Jira sub-tasks labeled with suggested interviewer roles (automatic `Task` + `Relates` link fallback restored via `issuelinks` across split KVS with zero duplicates; Jira Assignee left for the team).
+   - **Explicit-Space & Restricted-Parent Confluence Publishing:** Publishes Interview Kits and point-in-time Decision Briefs (with live Jira status link) only into an explicitly selected Confluence space (and optional restricted parent page), anonymizing interviewer names, redacting protected-characteristic phrases across all columns, and aborting on update failure rather than creating an unrestricted root page.
 5. **Server-Enforced Human Governance & Atomic Audit Trail:**
    - Auto-decisions are permanently disabled in the decision-recording flow.
-   - Server enforces caller authentication, Jira `edit + transition` (or project admin) permissions for hiring decisions, read-only verified signer identity (`/rest/api/3/myself`), strict decision allowlists, fresh-evidence fingerprint matching, and an explicit accountability checkbox before `PROCEED_TO_OFFER` when flags remain unresolved.
-   - Persists each decision under an atomic per-entry KVS key (`keyPolicy: 'FAIL_IF_EXISTS'`) with idempotency receipts and `kvs.transact()`, preventing lost writes under concurrent approvals while keeping Jira issue properties strictly non-PII.
+   - Server enforces caller authentication, Jira `EDIT_ISSUES` + (`TRANSITION_ISSUES` or `ADMINISTER_PROJECTS`) permissions for hiring decisions, non-spoofable signer resolution (`/rest/api/3/myself`, falling back to `/rest/api/3/user` and authenticated `context.accountId`), mandatory `expectedMemoFingerprint`, strict decision allowlists, and an explicit accountability checkbox (auto-reset on memo changes) before `PROCEED_TO_OFFER` when flags remain unresolved.
+   - Uses reservation-first `keyPolicy: 'FAIL_IF_EXISTS'` idempotency claims bound to request payload hash, monotonic sequence allocation, `kvs.transact()`, and direct key probes so identical concurrent retries and post-failure retries produce **exactly 1 entry**, legacy v2 property-only decisions are preserved separately in restricted KVS (`UNVERIFIED_LEGACY_REFERENCE`), KVS stores `approverAccountId` only (display names resolved live), and Jira issue properties (`schemaVersion: 3`) store zero PII and zero verdicts.
 6. **Rovo Agent (`rovo:agent`), Atlassian MCP (`rovo:mcp` + `app.rovo`) & Runs on Atlassian:**
    - Exposes `build-interview-kit`, `analyze-candidate-feedback`, and `get-interview-kit` to Rovo Agent and `rovo:mcp` (including `app.rovo` metadata for 2027-01-05 compliance).
    - **Data Boundary:** The app makes zero direct calls to third-party APIs and stores app data in Forge KVS and Jira/Confluence (verified **Runs on Atlassian** eligible). Atlassian Rovo and any external MCP clients remain subject to their respective data-handling terms and plan/credit availability.
@@ -50,7 +50,7 @@ Small clinics (pediatric, dental, family care), childcare centres, and lean busi
 - `src/services/atlassianService.js` — User-scoped (`api.asUser()`) Jira v3 & Confluence v2 client, `/rest/api/3/mypermissions` checks, paginated comment fetcher, atomic KVS audit storage (`FAIL_IF_EXISTS` + `transact()`), zero-PII issue property mirrors, and anti-overwrite Confluence publisher.
 - `src/index.js` — Auth-hardened Forge resolvers (`panelHandler`, `hubHandler`, `confluenceActionHandler`) and shared Rovo/MCP action handlers.
 - `src/frontend/` — Native UI Kit v12 frontends (`index.jsx`, `projectHub.jsx`, `confluenceAction.jsx`).
-- `test/engines.test.mjs` & `test/resolvers.test.mjs` — Automated Node unit tests covering domain engines, multi-role regressions, permission matrix, concurrent atomic approvals, stale-evidence blocking, anti-overwrite Confluence publishing, and split-KVS Jira↔Confluence continuity.
+- `test/engines.test.mjs` & `test/resolvers.test.mjs` — 32 automated offline Node unit tests (`api.asUser()`-only mock) covering domain engines, multi-role regressions, permission matrix, reservation-first idempotency & concurrency, cross-surface live freshness, legacy migration preservation, restricted comment & Confluence JD visibility enforcement, fail-closed Confluence publishing, and split-KVS Jira↔Confluence continuity (including linked-Task fallback).
 
 ---
 

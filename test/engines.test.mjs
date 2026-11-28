@@ -227,8 +227,10 @@ test('confluenceFormatter escapes XML, embeds ownership markers, minimizes PII, 
     approvalIsCurrent: true,
     issueKey: 'HIRE-1'
   });
-  assert.match(approvedBriefHtml, /HUMAN DECISION RECORDED \(CURRENT EVIDENCE\): PROCEED TO OFFER/);
+  assert.match(approvedBriefHtml, /HUMAN DECISION RECORDED \(CURRENT AT PUBLISH TIME\): PROCEED TO OFFER/);
+  assert.match(approvedBriefHtml, /\/browse\/HIRE-1/);
   assert.doesNotMatch(approvedBriefHtml, /acct-secret-123/, 'Raw accountId must be omitted from Confluence Decision Brief');
+  assert.doesNotMatch(approvedBriefHtml, /Reviewer B/, 'Personal interviewer names should be anonymized in Confluence Decision Brief');
 
   const staleBriefHtml = buildDecisionBriefConfluenceHtml({
     kit,
@@ -239,7 +241,7 @@ test('confluenceFormatter escapes XML, embeds ownership markers, minimizes PII, 
     issueKey: 'HIRE-1'
   });
   assert.match(staleBriefHtml, /RE-REVIEW REQUIRED/);
-  assert.doesNotMatch(staleBriefHtml, /HUMAN DECISION RECORDED \(CURRENT EVIDENCE\)/);
+  assert.doesNotMatch(staleBriefHtml, /HUMAN DECISION RECORDED \(CURRENT AT PUBLISH TIME\)/);
 
   const subtaskDesc = buildSubtaskDescription({
     kit,
@@ -564,4 +566,88 @@ test('G3: evaluateApprovalGovernanceGate enforces decision allowlist, strict boo
     ),
     false
   );
+});
+
+test('G3b: Restricted Jira comments are excluded from shared memo & fingerprint, and sensitive phrases are redacted across all Confluence columns', () => {
+  const kit = generateInterviewKit({
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    jdText: CLINIC_JD_HTML,
+    issueKey: 'HIRE-VIS'
+  });
+
+  const publicComment = {
+    id: 'p1',
+    authorName: 'Panelist One',
+    authorAccountId: 'acct-p1',
+    bodyText: 'Safety, Hygiene & Protocol Adherence (3/4): Walked through daily room sanitization logs and allergy alert checks across 20 patients.'
+  };
+  const restrictedComment = {
+    id: 'r1',
+    authorName: 'HR Restricted Lead',
+    authorAccountId: 'acct-hr',
+    visibility: { type: 'role', value: 'HR Managers' },
+    isRestricted: true,
+    bodyText: 'Safety, Hygiene & Protocol Adherence (1/4): Confidential HR note — candidate mentioned medical condition during accommodation discussion.'
+  };
+
+  const memoWithRestricted = analyzeInterviewerFeedback({
+    kit,
+    comments: [publicComment, restrictedComment],
+    issueKey: 'HIRE-VIS'
+  });
+  const memoPublicOnly = analyzeInterviewerFeedback({
+    kit,
+    comments: [publicComment],
+    issueKey: 'HIRE-VIS'
+  });
+
+  assert.equal(memoWithRestricted.restrictedCommentsExcluded, true);
+  assert.equal(memoWithRestricted.excludedRestrictedCommentCount, 1);
+  assert.equal(memoWithRestricted.feedbackCommentCount, 1);
+  assert.equal(memoWithRestricted.biasRiskFlags.length, 0, 'Restricted comment must never leak into shared memo flags');
+  assert.equal(
+    memoWithRestricted.evidenceFingerprint,
+    memoPublicOnly.evidenceFingerprint,
+    'Shared evidence fingerprint must depend ONLY on unrestricted comments'
+  );
+
+  // Sensitive phrase inside an observable evidence sentence AND rationale must be redacted across ALL Confluence sections
+  const sensitivePublicMemo = analyzeInterviewerFeedback({
+    kit,
+    comments: [
+      {
+        id: 'p2',
+        authorName: 'Alex Reviewer',
+        authorAccountId: 'acct-alex',
+        bodyText: 'Safety, Hygiene & Protocol Adherence (4/4): Walked through clinic checklist thoroughly even though she mentioned starting a family soon.'
+      }
+    ],
+    issueKey: 'HIRE-VIS'
+  });
+  const briefHtml = buildDecisionBriefConfluenceHtml({
+    kit,
+    memo: sensitivePublicMemo,
+    approval: {
+      sequence: 1,
+      entryId: 'apr-1',
+      decision: 'HOLD_MORE_EVIDENCE',
+      approvedAt: '2026-11-29T00:00:00.000Z',
+      approvedMemoFingerprint: sensitivePublicMemo.evidenceFingerprint,
+      rationale: 'Holding because reviewer wrote starting a family soon in notes.'
+    },
+    approvalHistory: [
+      {
+        sequence: 1,
+        entryId: 'apr-1',
+        decision: 'HOLD_MORE_EVIDENCE',
+        approvedAt: '2026-11-29T00:00:00.000Z',
+        approvedMemoFingerprint: sensitivePublicMemo.evidenceFingerprint,
+        rationale: 'Holding because reviewer wrote starting a family soon in notes.'
+      }
+    ],
+    approvalIsCurrent: true,
+    issueKey: 'HIRE-VIS'
+  });
+  assert.doesNotMatch(briefHtml, /starting a family soon/, 'Protected-characteristic text must be redacted across EVERY Confluence column');
+  assert.match(briefHtml, /Redacted in Confluence export/);
 });

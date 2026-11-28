@@ -54,6 +54,9 @@ const FILTER_OPTIONS = [
 ];
 
 function approvalAppearance(candidate) {
+  if (candidate.sourceAccessRestricted) {
+    return { label: 'Source JD Access Restricted', appearance: 'default' };
+  }
   if (candidate.approvalDecision) {
     if (!candidate.approvalIsCurrent) {
       return {

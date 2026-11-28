@@ -114,6 +114,7 @@ const App = () => {
   const [manualPageId, setManualPageId] = useState('');
   const [roleOverride, setRoleOverride] = useState('');
   const [selectedPublishSpace, setSelectedPublishSpace] = useState(null);
+  const [publishParentPageId, setPublishParentPageId] = useState('');
 
   // Quick structured feedback inputs
   const [fbInterviewer, setFbInterviewer] = useState('');
@@ -155,6 +156,13 @@ const App = () => {
       .then((enabled) => setRovoAvailable(Boolean(enabled)))
       .catch(() => setRovoAvailable(false));
   }, []);
+
+  // Reset governance acknowledgement and idempotency key whenever the underlying memo evidence changes
+  const currentMemoFingerprint = state?.memo?.evidenceFingerprint || '';
+  useEffect(() => {
+    setAcknowledgeFlags(false);
+    setPendingIdempotencyKey(makeClientIdempotencyKey());
+  }, [currentMemoFingerprint]);
 
   const handleBuildKit = async () => {
     setBusy(true);
@@ -362,7 +370,8 @@ const App = () => {
     setErrorMsg(null);
     try {
       const res = await invoke('publishKitToConfluence', {
-        spaceId: selectedPublishSpace.value
+        spaceId: selectedPublishSpace.value,
+        parentId: publishParentPageId.trim() || ''
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Could not publish Interview Kit to Confluence.');
@@ -389,7 +398,8 @@ const App = () => {
     setErrorMsg(null);
     try {
       const res = await invoke('publishDecisionBriefToConfluence', {
-        spaceId: selectedPublishSpace.value
+        spaceId: selectedPublishSpace.value,
+        parentId: publishParentPageId.trim() || ''
       });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Could not publish Decision Brief to Confluence.');
@@ -625,15 +635,24 @@ const App = () => {
                 </Box>
 
                 {!kit ? (
-                  <EmptyState
-                    header="No interview kit generated yet"
-                    description="Select a Confluence job description page (or use this Jira issue's description) and click Build Interview Kit to generate competencies, behavioural questions, a 1-4 scoring rubric, and Do-Not-Ask guardrails."
-                    primaryAction={
-                      <Button appearance="primary" isDisabled={busy} onClick={handleBuildKit}>
-                        Build Interview Kit
-                      </Button>
-                    }
-                  />
+                  <Stack space="space.150">
+                    {state?.legacyKitReference ? (
+                      <SectionMessage appearance="information" title="Legacy v2 Kit Reference Detected">
+                        <Text>
+                          A pre-v3 kit reference exists on this issue ({state.legacyKitReference.sourceType}: {state.legacyKitReference.sourceRef}). Click Build Interview Kit to rebuild full questions, 1–4 rubrics, and Do-Not-Ask guardrails from the source job description.
+                        </Text>
+                      </SectionMessage>
+                    ) : null}
+                    <EmptyState
+                      header="No interview kit generated yet"
+                      description="Select a Confluence job description page (or use this Jira issue's description) and click Build Interview Kit to generate competencies, behavioural questions, a 1-4 scoring rubric, and Do-Not-Ask guardrails."
+                      primaryAction={
+                        <Button appearance="primary" isDisabled={busy} onClick={handleBuildKit}>
+                          Build Interview Kit
+                        </Button>
+                      }
+                    />
+                  </Stack>
                 ) : (
                   <Stack space="space.200">
                     <Box xcss={cardStyle}>
@@ -702,8 +721,19 @@ const App = () => {
                             value={selectedPublishSpace || spaceOptions[0]}
                             onChange={(opt) => setSelectedPublishSpace(opt)}
                           />
+                          <Box paddingBlockStart="space.100">
+                            <Label labelFor="publish-parent-page-id">
+                              Optional Restricted Parent Page ID (inherit page-level viewing restrictions)
+                            </Label>
+                            <Textfield
+                              id="publish-parent-page-id"
+                              value={publishParentPageId}
+                              onChange={(e) => setPublishParentPageId(e.target.value)}
+                              placeholder="Optional Confluence Page ID inside target space"
+                            />
+                          </Box>
                           <HelperMessage>
-                            Published Confluence pages inherit the target space&apos;s viewing permissions. Only app-owned pages for this issue in the same space are ever updated; unrelated pages are never overwritten.
+                            Publish scope preview: copies role, rubric scores, anonymized panelist labels, redacted summaries, and decision rationale (omits raw accountIds and protected-characteristic quotes). Existing app-owned pages are updated in place; if an update fails, publishing aborts rather than creating an unrestricted root page.
                           </HelperMessage>
                         </Box>
 
@@ -1117,7 +1147,15 @@ const App = () => {
                       </SectionMessage>
                     ) : null}
 
-                    {/* Latest Human Decision + Unverified Legacy Reference + Immutable Approval Audit Trail */}
+                    {state?.excludedRestrictedCommentCount > 0 ? (
+                      <SectionMessage appearance="information" title="Restricted Jira Comments Excluded From Shared Memo">
+                        <Text>
+                          {state.excludedRestrictedCommentCount} Jira comment(s) with role/group visibility restrictions were excluded from shared KVS analysis and exports to preserve Jira access boundaries.
+                        </Text>
+                      </SectionMessage>
+                    ) : null}
+
+                    {/* Latest Human Decision + Preserved Unverified Legacy Reference + Immutable Approval Audit Trail */}
                     {approval ? (
                       <SectionMessage
                         appearance={approvalIsCurrent && !memoIsStale ? 'success' : 'warning'}
@@ -1128,7 +1166,7 @@ const App = () => {
                         }
                       >
                         <Stack space="space.050">
-                          <Text>Verified Approver Account: {approval.approverAccountId || approval.reviewerAccountId} ({approval.reviewerName})</Text>
+                          <Text>Verified Approver: {approval.reviewerName}</Text>
                           <Text>Timestamp (UTC): {approval.approvedAt}</Text>
                           {approval.approvedMemoFingerprint ? (
                             <Text size="small">Evidence Fingerprint: {String(approval.approvedMemoFingerprint).slice(0, 16)}</Text>
@@ -1136,18 +1174,20 @@ const App = () => {
                           <Text>Rationale: {approval.rationale}</Text>
                           {approval.flagsExplicitlyAcknowledged ? (
                             <Text size="small">
-                              Governance Gate: Manager explicitly acknowledged unresolved flags before proceeding.
+                              Governance Gate: User explicitly acknowledged unresolved flags before proceeding.
                             </Text>
                           ) : null}
                         </Stack>
                       </SectionMessage>
-                    ) : legacyUnverifiedApproval ? (
+                    ) : null}
+
+                    {legacyUnverifiedApproval ? (
                       <SectionMessage
                         appearance="warning"
-                        title={`Unverified Legacy Reference Record: ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
+                        title={`Preserved Legacy Pre-v3 Reference (Unverified): ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
                       >
                         <Text>
-                          A legacy v2.0 Jira issue-property record exists ({legacyUnverifiedApproval.approvedAt || 'unknown time'}), but Jira issue properties are editable and are not treated as verified KVS audit entries. Record a fresh decision below to establish a verified immutable KVS audit trail.
+                          A pre-v3 Jira issue-property record ({legacyUnverifiedApproval.approvedAt || 'unknown time'}) is preserved separately in restricted storage for historical reference and is never treated as a verified v3 KVS audit entry.
                         </Text>
                       </SectionMessage>
                     ) : null}
@@ -1188,6 +1228,9 @@ const App = () => {
                                       >
                                         {String(entry.decision || '').replace(/_/g, ' ')}
                                       </Lozenge>
+                                      {entry.trustLevel === 'LEGACY_PRE_V3_KVS' ? (
+                                        <Lozenge appearance="default">Legacy Pre-v3</Lozenge>
+                                      ) : null}
                                       {entry.flagsExplicitlyAcknowledged ? (
                                         <Lozenge appearance="moved">Flags Ack&apos;d</Lozenge>
                                       ) : null}
@@ -1246,7 +1289,7 @@ const App = () => {
                                 {state?.currentUser?.displayName || 'Authenticated Atlassian User'}
                               </Text>
                               <Text size="small">
-                                Bound server-side via Jira /myself (non-spoofable).
+                                Bound server-side to authenticated Jira user (requires Edit + Transition or Project Admin permission).
                               </Text>
                             </Box>
                           </Box>

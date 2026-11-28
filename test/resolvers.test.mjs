@@ -75,6 +75,7 @@ const PERMISSION_PROFILES = {
 function createMockKvs({ failTransact = false } = {}) {
   const store = new Map();
   let failTransactFlag = failTransact;
+  let staleQueryDelayFlag = false;
 
   const mockKvs = {
     get: async (key) => {
@@ -107,6 +108,9 @@ function createMockKvs({ failTransact = false } = {}) {
           return builder;
         },
         getMany: async () => {
+          if (staleQueryDelayFlag) {
+            return { results: [], nextCursor: undefined };
+          }
           const matched = [...store.entries()]
             .filter(([k]) => !prefix || k.startsWith(prefix))
             .sort(([a], [b]) => a.localeCompare(b));
@@ -145,6 +149,9 @@ function createMockKvs({ failTransact = false } = {}) {
     mockKvs,
     setFailTransact: (flag) => {
       failTransactFlag = Boolean(flag);
+    },
+    setStaleQueryDelay: (flag) => {
+      staleQueryDelayFlag = Boolean(flag);
     }
   };
 }
@@ -160,7 +167,7 @@ function createMockAtlassianEnvironment({
   permissionProfile = 'approver',
   currentUser = { accountId: 'acct-hiring-mgr', displayName: 'Taylor Morgan' }
 } = {}) {
-  const { store: kvsStore, mockKvs, setFailTransact } = createMockKvs();
+  const { store: kvsStore, mockKvs, setFailTransact, setStaleQueryDelay } = createMockKvs();
   const issueProperties = new Map();
   const issueLinks = [];
   const confluenceSpaces = [
@@ -173,6 +180,9 @@ function createMockAtlassianEnvironment({
   let activeUser = { ...currentUser };
   let failNextCommentPost = false;
   let failIssueLink = false;
+  let confluenceAccessAllowed = true;
+  let failConfluenceUpdate = false;
+  let canSeeRestrictedComments = true;
 
   if (!emptyProject) {
     confluencePages.set('55501', {
@@ -321,6 +331,19 @@ function createMockAtlassianEnvironment({
         if (method === 'POST' && url === '/rest/api/3/issueLink') {
           if (failIssueLink) return makeResponse(403, { error: 'Link permission denied' });
           issueLinks.push(body);
+          const inward = jiraIssues.get(body?.inwardIssue?.key);
+          const outward = jiraIssues.get(body?.outwardIssue?.key);
+          if (inward && outward) {
+            inward.fields.issuelinks = inward.fields.issuelinks || [];
+            inward.fields.issuelinks.push({
+              type: body.type,
+              outwardIssue: {
+                id: outward.id,
+                key: outward.key,
+                fields: { summary: outward.fields.summary, status: outward.fields.status }
+              }
+            });
+          }
           return makeResponse(201, { ok: true });
         }
         if (method === 'POST' && url === '/rest/api/3/issue') {
@@ -337,7 +360,8 @@ function createMockAtlassianEnvironment({
               project: { key: body.fields.project.key, name: 'Clinic Hiring Loop' },
               issuetype: matchedType,
               labels: body.fields.labels || [],
-              subtasks: []
+              subtasks: [],
+              issuelinks: []
             }
           };
           jiraIssues.set(newKey, created);
@@ -373,7 +397,10 @@ function createMockAtlassianEnvironment({
           const issueKey = commentMatch[1];
           if (method === 'GET') {
             if (!perms.BROWSE_PROJECTS) return makeResponse(403, { error: 'Browse denied' });
-            const all = jiraComments.get(issueKey) || [];
+            const rawAll = jiraComments.get(issueKey) || [];
+            const all = canSeeRestrictedComments
+              ? rawAll
+              : rawAll.filter((c) => !c.visibility);
             const query = url.includes('?') ? new URLSearchParams(url.split('?')[1]) : new URLSearchParams();
             const startAt = Number(query.get('startAt') || 0);
             const maxResults = Number(query.get('maxResults') || 100);
@@ -423,9 +450,11 @@ function createMockAtlassianEnvironment({
         const body = opts.body ? JSON.parse(opts.body) : null;
 
         if (method === 'GET' && url.startsWith('/wiki/api/v2/spaces')) {
+          if (!confluenceAccessAllowed) return makeResponse(403, { error: 'Confluence forbidden' });
           return makeResponse(200, { results: confluenceSpaces });
         }
         if (method === 'POST' && url === '/wiki/api/v2/pages') {
+          if (!confluenceAccessAllowed) return makeResponse(403, { error: 'Confluence forbidden' });
           // Real Confluence rejects duplicate title within the same space with HTTP 400
           const collision = [...confluencePages.values()].find(
             (p) => String(p.spaceId) === String(body.spaceId) && p.title === body.title
@@ -440,6 +469,7 @@ function createMockAtlassianEnvironment({
           const page = {
             id,
             spaceId: String(body.spaceId),
+            parentId: body.parentId ? String(body.parentId) : null,
             title: body.title,
             version: { number: 1 },
             _links: { webui: `/spaces/${spaceObj.key}/pages/${id}` },
@@ -450,6 +480,9 @@ function createMockAtlassianEnvironment({
         }
         const pageById = url.match(/^\/wiki\/api\/v2\/pages\/(\d+)/);
         if (pageById && method === 'PUT') {
+          if (!confluenceAccessAllowed || failConfluenceUpdate) {
+            return makeResponse(403, { error: 'Confluence page update restricted or forbidden' });
+          }
           const existing = confluencePages.get(pageById[1]);
           if (!existing) return makeResponse(404, { error: 'Page not found' });
           const updated = {
@@ -463,11 +496,13 @@ function createMockAtlassianEnvironment({
           return makeResponse(200, updated);
         }
         if (pageById && method === 'GET') {
+          if (!confluenceAccessAllowed) return makeResponse(403, { error: 'Confluence page access denied' });
           const page = confluencePages.get(pageById[1]);
           if (!page) return makeResponse(404, { error: 'Page not found' });
           return makeResponse(200, page);
         }
         if (method === 'GET' && url.startsWith('/wiki/api/v2/pages')) {
+          if (!confluenceAccessAllowed) return makeResponse(403, { error: 'Confluence forbidden' });
           return makeResponse(200, { results: [...confluencePages.values()] });
         }
 
@@ -497,7 +532,17 @@ function createMockAtlassianEnvironment({
     setFailIssueLink: (flag) => {
       failIssueLink = Boolean(flag);
     },
-    setFailTransact
+    setConfluenceAccess: (allowed) => {
+      confluenceAccessAllowed = Boolean(allowed);
+    },
+    setFailConfluenceUpdate: (flag) => {
+      failConfluenceUpdate = Boolean(flag);
+    },
+    setCanSeeRestrictedComments: (allowed) => {
+      canSeeRestrictedComments = Boolean(allowed);
+    },
+    setFailTransact,
+    setStaleQueryDelay
   };
 }
 
@@ -725,7 +770,8 @@ test('Improvement 4: Governance gate blocks unacknowledged PROCEED_TO_OFFER on f
     const blocked = await panelResolvers.recordHumanApproval({
       payload: {
         decision: 'PROCEED_TO_OFFER',
-        rationale: 'Attempting to proceed without acknowledging calibration split and missing score.'
+        rationale: 'Attempting to proceed without acknowledging calibration split and missing score.',
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint
       },
       context: ctx
     });
@@ -737,6 +783,7 @@ test('Improvement 4: Governance gate blocks unacknowledged PROCEED_TO_OFFER on f
         decision: 'HOLD_MORE_EVIDENCE',
         rationale: 'Holding pending calibration debrief on Safety protocol score (2/4 vs 4/4) and Communication interview.',
         postAuditComment: true,
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint,
         idempotencyKey: 'idem-step-1'
       },
       context: ctx
@@ -752,6 +799,7 @@ test('Improvement 4: Governance gate blocks unacknowledged PROCEED_TO_OFFER on f
         rationale: 'Calibration debrief completed live with Clinical Lead; taking human accountability to proceed.',
         acknowledgeUnresolvedFlags: true,
         postAuditComment: true,
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint,
         idempotencyKey: 'idem-step-2'
       },
       context: ctx
@@ -867,7 +915,11 @@ test('G3-1: Server-side authorization matrix enforces Jira permissions and rejec
     // 6. Approver (edit + transition) succeeds
     env.setPermissionProfile('approver');
     const approverRes = await panelResolvers.recordHumanApproval({
-      payload: { decision: 'PROCEED_TO_OFFER', rationale: 'Verified complete evidence across all 4 competencies after review.' },
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        rationale: 'Verified complete evidence across all 4 competencies after review.',
+        expectedMemoFingerprint: interviewerFeedback.memo.evidenceFingerprint
+      },
       context: ctx
     });
     assert.equal(approverRes.ok, true);
@@ -897,7 +949,8 @@ test('G3-2: Evidence-version binding rejects stale-memo approvals and flags post
     const staleAttempt = await panelResolvers.recordHumanApproval({
       payload: {
         decision: 'HOLD_MORE_EVIDENCE',
-        rationale: 'Trying to approve before re-analyzing the new red-flag comment.'
+        rationale: 'Trying to approve before re-analyzing the new red-flag comment.',
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint
       },
       context: ctx
     });
@@ -967,7 +1020,8 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
   const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
   try {
     await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
-    await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const memoInit = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const fp = memoInit.memo.evidenceFingerprint;
 
     // 1. Fire two concurrent approval writes simultaneously -> FAIL_IF_EXISTS retry guarantees BOTH #1 and #2 survive
     const [resA, resB] = await Promise.all([
@@ -975,6 +1029,7 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
         payload: {
           decision: 'HOLD_MORE_EVIDENCE',
           rationale: 'Concurrent reviewer A recording initial hold decision.',
+          expectedMemoFingerprint: fp,
           idempotencyKey: 'idem-concurrent-A'
         },
         context: ctx
@@ -983,6 +1038,7 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
         payload: {
           decision: 'FOLLOW_UP_INTERVIEW',
           rationale: 'Concurrent reviewer B recording follow-up interview decision.',
+          expectedMemoFingerprint: fp,
           idempotencyKey: 'idem-concurrent-B'
         },
         context: ctx
@@ -1004,6 +1060,7 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
       payload: {
         decision: 'HOLD_MORE_EVIDENCE',
         rationale: 'Concurrent reviewer A recording initial hold decision.',
+        expectedMemoFingerprint: fp,
         idempotencyKey: 'idem-concurrent-A'
       },
       context: ctx
@@ -1020,6 +1077,7 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
         decision: 'DO_NOT_PROCEED',
         rationale: 'Testing decoupled Jira comment outage resilience after committee review.',
         postAuditComment: true,
+        expectedMemoFingerprint: fp,
         idempotencyKey: 'idem-comment-outage'
       },
       context: ctx
@@ -1035,6 +1093,7 @@ test('G3-3: Concurrent approvals preserve zero-lost-write atomic sequences, idem
       payload: {
         decision: 'HOLD_MORE_EVIDENCE',
         rationale: 'Testing pointer commit warning + self-healing atomic scan.',
+        expectedMemoFingerprint: fp,
         idempotencyKey: 'idem-tx-fail'
       },
       context: ctx
@@ -1079,32 +1138,37 @@ test('G3-4: Zero-PII Jira properties, legacy KVS preservation, and untrusted leg
     assert.equal(state2.approvalIsCurrent, false);
     assert.equal(state2.legacyUnverifiedApproval.trustLevel, 'UNVERIFIED_LEGACY_REFERENCE');
 
-    // 2. HIRE-1 legacy KVS single approval IS preserved as #1 when appending #2
+    // 2. HIRE-1 legacy KVS single approval IS preserved as #1 when appending #2 (and stays LEGACY_PRE_V3_KVS)
     await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx1 });
-    await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx1 });
+    const analyzed1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx1 });
 
     const before1 = await panelResolvers.getPanelState({ context: ctx1 });
     assert.equal(before1.approvalHistory.length, 1);
     assert.equal(before1.approvalHistory[0].migratedFromLegacyKvs, true);
+    assert.equal(before1.approvalHistory[0].trustLevel, 'LEGACY_PRE_V3_KVS');
     assert.equal(before1.approvalHistory[0].reviewerName, 'Marcus Bennett');
 
     const next1 = await panelResolvers.recordHumanApproval({
       payload: {
         decision: 'FOLLOW_UP_INTERVIEW',
-        rationale: 'Scheduling targeted 20-minute scheduling accuracy follow-up interview.'
+        rationale: 'Scheduling targeted 20-minute scheduling accuracy follow-up interview.',
+        expectedMemoFingerprint: analyzed1.memo.evidenceFingerprint
       },
       context: ctx1
     });
     assert.equal(next1.ok, true);
     assert.equal(next1.approvalHistory.length, 2);
     assert.equal(next1.approvalHistory[0].reviewerName, 'Marcus Bennett');
+    assert.equal(next1.approvalHistory[0].trustLevel, 'LEGACY_PRE_V3_KVS');
     assert.equal(next1.approvalHistory[1].sequence, 2);
+    assert.equal(next1.approvalHistory[1].trustLevel, 'VERIFIED_KVS_AUDIT');
 
-    // 3. Verify zero-PII Jira issue property mirror on HIRE-1 (no reviewerName, no rationale!)
+    // 3. Verify ZERO-PII, ZERO-VERDICT Jira issue property mirror on HIRE-1 (schemaVersion 3!)
     const approvalProp = env.issueProperties.get('HIRE-1:interview-loop-approval');
-    assert.equal(approvalProp.schemaVersion, 2);
-    assert.equal(approvalProp.decision, 'FOLLOW_UP_INTERVIEW');
-    assert.equal(approvalProp.approverAccountId, 'acct-hiring-mgr');
+    assert.equal(approvalProp.schemaVersion, 3);
+    assert.equal(approvalProp.hasHumanReview, true);
+    assert.equal(approvalProp.decision, undefined, 'Jira issue property must NOT store hiring decision verdict');
+    assert.equal(approvalProp.approverAccountId, undefined, 'Jira issue property must NOT store approverAccountId');
     assert.equal(approvalProp.reviewerName, undefined, 'Jira issue property must NOT store real name');
     assert.equal(approvalProp.rationale, undefined, 'Jira issue property must NOT store rationale text');
   } finally {
@@ -1282,6 +1346,344 @@ test('G3-7: Comment pagination (>100 comments), Hub non-hiring issue filtering, 
     assert.equal(recovered.ok, true);
     assert.equal(recovered.recoveredCommentsCount, 2, 'Must recover the 2 missing seed comments on HIRE-2');
     assert.equal(env.jiraComments.get('HIRE-2').length, 3);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+// ============================================================================
+// G3b Re-Audit Verification Tests (Directly Covering Every G3b NO-GO Finding)
+// ============================================================================
+
+test('G3b-1 (Item 1): Identical concurrent requests and post-transact-failure retries produce EXACTLY 1 entry + stale-query defense', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const analyzed = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const fp = analyzed.memo.evidenceFingerprint;
+
+    // 1. Same caller sends IDENTICAL idempotencyKey + payload concurrently -> MUST result in EXACTLY 1 entry (#1)
+    const samePayload = {
+      decision: 'HOLD_MORE_EVIDENCE',
+      rationale: 'Simultaneous double-click with identical request key must save only one entry.',
+      expectedMemoFingerprint: fp,
+      idempotencyKey: 'idem-double-click-1'
+    };
+    const [r1, r2] = await Promise.all([
+      panelResolvers.recordHumanApproval({ payload: samePayload, context: ctx }),
+      panelResolvers.recordHumanApproval({ payload: samePayload, context: ctx })
+    ]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(r1.approval.sequence, 1);
+    assert.equal(r2.approval.sequence, 1);
+    assert.equal(r1.approval.entryId, r2.approval.entryId);
+    assert.equal(r1.idempotentReplay || r2.idempotentReplay, true);
+    assert.equal((await loadApprovalHistory('HIRE-1')).length, 1, 'Identical concurrent requests must create EXACTLY 1 entry');
+
+    // 2. Entry #2 succeeds, receipt transact() fails, recovery retry with SAME key -> MUST reuse #2 (NOT create #3!)
+    env.setFailTransact(true);
+    const partialPayload = {
+      decision: 'FOLLOW_UP_INTERVIEW',
+      rationale: 'First attempt where KVS transact fails after entry write.',
+      expectedMemoFingerprint: fp,
+      idempotencyKey: 'idem-transact-retry-2'
+    };
+    const firstTry = await panelResolvers.recordHumanApproval({ payload: partialPayload, context: ctx });
+    assert.equal(firstTry.ok, true);
+    assert.equal(firstTry.approval.sequence, 2);
+    assert.match(firstTry.pointerCommitWarning, /durably saved/i);
+
+    env.setFailTransact(false);
+    const retryAfterRecovery = await panelResolvers.recordHumanApproval({ payload: partialPayload, context: ctx });
+    assert.equal(retryAfterRecovery.ok, true);
+    assert.equal(retryAfterRecovery.idempotentReplay, true);
+    assert.equal(retryAfterRecovery.approval.sequence, 2);
+    assert.equal(retryAfterRecovery.approval.entryId, firstTry.approval.entryId);
+    assert.equal((await loadApprovalHistory('HIRE-1')).length, 2, 'Post-failure retry must reuse entry #2 with zero duplicates');
+
+    // 3. Reusing an existing idempotencyKey with a DIFFERENT decision/rationale MUST fail
+    const conflictRes = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'DO_NOT_PROCEED',
+        rationale: 'Attempting to reuse idem-double-click-1 with a different decision.',
+        expectedMemoFingerprint: fp,
+        idempotencyKey: 'idem-double-click-1'
+      },
+      context: ctx
+    });
+    assert.equal(conflictRes.ok, false);
+    assert.match(conflictRes.error, /Idempotency key conflict/i);
+
+    // 4. Eventual-consistency defense: even if kvs.query() returns [], direct key probes still return all entries monotonically
+    env.setStaleQueryDelay(true);
+    const historyUnderDelay = await loadApprovalHistory('HIRE-1');
+    assert.equal(historyUnderDelay.length, 2);
+    assert.equal((await loadHumanApproval('HIRE-1')).sequence, 2);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3b-2 (Item 2): Panel, Hub, and getInterviewKitAction report IDENTICAL live approval freshness + expectedMemoFingerprint is mandatory', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const panelCtx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  const hubCtx = { accountId: 'acct-hiring-mgr', extension: { project: { key: 'HIRE' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: panelCtx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: panelCtx });
+
+    // 1. Omitting expectedMemoFingerprint MUST be rejected
+    const missingFp = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Attempting approval without proving which memo version was reviewed.'
+      },
+      context: panelCtx
+    });
+    assert.equal(missingFp.ok, false);
+    assert.equal(missingFp.missingMemoFingerprint, true);
+
+    // 2. Approve with explicit fingerprint -> ALL 3 surfaces agree approvalIsCurrent === true
+    const approved = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        rationale: 'Reviewed full evidence with explicit flag acknowledgement.',
+        acknowledgeUnresolvedFlags: true,
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint
+      },
+      context: panelCtx
+    });
+    assert.equal(approved.ok, true);
+
+    const [panelBefore, hubBefore, actionBefore] = await Promise.all([
+      panelResolvers.getPanelState({ context: panelCtx }),
+      hubResolvers.getProjectHubState({ payload: {}, context: hubCtx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, { accountId: 'acct-hiring-mgr' })
+    ]);
+    assert.equal(panelBefore.approvalIsCurrent, true);
+    assert.equal(hubBefore.candidates.find((c) => c.key === 'HIRE-1').approvalIsCurrent, true);
+    assert.equal(hubBefore.kpis.proceedApprovedCurrentCount, 1);
+    assert.equal(actionBefore.approvalIsCurrent, true);
+
+    // 3. Add 1 ordinary interview comment WITHOUT re-running analyzeFeedback -> ALL 3 surfaces MUST flip to stale!
+    env.jiraComments.get('HIRE-1').push({
+      id: '88801',
+      author: { displayName: 'Dr. Hannah Sato', accountId: 'acct-sato' },
+      created: '2026-11-29T07:00:00.000Z',
+      updated: '2026-11-29T07:00:00.000Z',
+      body: textToAdf('Interviewer: Dr. Hannah Sato\nFollow-up reference check raised a new medication safety protocol concern.')
+    });
+
+    const [panelAfter, hubAfter, actionAfter] = await Promise.all([
+      panelResolvers.getPanelState({ context: panelCtx }),
+      hubResolvers.getProjectHubState({ payload: {}, context: hubCtx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, { accountId: 'acct-hiring-mgr' })
+    ]);
+    assert.equal(panelAfter.approvalIsCurrent, false);
+    assert.equal(hubAfter.candidates.find((c) => c.key === 'HIRE-1').approvalIsCurrent, false, 'Hub must reflect live staleness immediately');
+    assert.equal(hubAfter.kpis.proceedApprovedCurrentCount, 0);
+    assert.equal(hubAfter.kpis.staleApprovalCount, 1);
+    assert.equal(actionAfter.approvalIsCurrent, false, 'getInterviewKitAction must reflect live staleness immediately');
+    assert.match(actionAfter.memoStatus, /^STALE_REQUIRES_REREVIEW_PRIOR_/);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3b-3 (Item 3): Legacy pre-v3 Jira-property-only decision is preserved across v3 migration (before/after comparison)', async () => {
+  const env = createMockAtlassianEnvironment();
+  // Seed pre-v3 legacy Jira properties ONLY (no KVS kit, no KVS approval) — exact production v2.0.0 state on HIRE-2
+  env.issueProperties.set('HIRE-2:interview-loop-kit', {
+    kitVersion: '1.0.0',
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    source: { type: 'confluence-page', ref: '55501' },
+    generatedAt: '2026-11-27T01:00:00.000Z'
+  });
+  env.issueProperties.set('HIRE-2:interview-loop-approval', {
+    decision: 'HOLD_MORE_EVIDENCE',
+    reviewerName: 'Legacy Practice Manager',
+    reviewerAccountId: 'acct-legacy-v2',
+    rationale: 'Legacy v2 property-only rationale.',
+    approvedAt: '2026-11-27T02:00:00.000Z'
+  });
+
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-2' } } };
+  try {
+    // BEFORE migration: legacy kit ref + unverified legacy approval visible, 0 verified KVS entries
+    const before = await panelResolvers.getPanelState({ context: ctx });
+    assert.equal(before.ok, true);
+    assert.equal(before.kit, null);
+    assert.equal(before.legacyKitReference.sourceRef, '55501');
+    assert.equal(before.approvalHistory.length, 0);
+    assert.equal(before.legacyUnverifiedApproval.decision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(before.legacyUnverifiedApproval.trustLevel, 'UNVERIFIED_LEGACY_REFERENCE');
+
+    // Build kit, analyze, and record first v3 human approval
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const v3Approval = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'FOLLOW_UP_INTERVIEW',
+        rationale: 'Fresh v3 verified decision recorded after rebuilding kit and reviewing evidence.',
+        expectedMemoFingerprint: memo.memo.evidenceFingerprint,
+        idempotencyKey: 'idem-migration-1'
+      },
+      context: ctx
+    });
+    assert.equal(v3Approval.ok, true);
+
+    // AFTER migration: BOTH the preserved legacy v2 reference AND the new v3 verified KVS decision exist separately!
+    const after = await panelResolvers.getPanelState({ context: ctx });
+    assert.equal(after.approvalHistory.length, 1);
+    assert.equal(after.approvalHistory[0].decision, 'FOLLOW_UP_INTERVIEW');
+    assert.equal(after.approvalHistory[0].trustLevel, 'VERIFIED_KVS_AUDIT');
+    assert.ok(after.legacyUnverifiedApproval, 'Preserved legacy pre-v3 decision must NEVER disappear after first v3 approval');
+    assert.equal(after.legacyUnverifiedApproval.decision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(after.legacyUnverifiedApproval.trustLevel, 'UNVERIFIED_LEGACY_REFERENCE');
+    assert.equal(after.legacyUnverifiedApproval.source, 'legacy-v2-jira-property');
+
+    // Jira property is now schemaVersion 3 with ZERO PII and ZERO verdict
+    const propAfter = env.issueProperties.get('HIRE-2:interview-loop-approval');
+    assert.equal(propAfter.schemaVersion, 3);
+    assert.equal(propAfter.hasHumanReview, true);
+    assert.equal(propAfter.reviewerName, undefined);
+    assert.equal(propAfter.reviewerAccountId, undefined);
+    assert.equal(propAfter.approverAccountId, undefined);
+    assert.equal(propAfter.decision, undefined);
+    assert.equal(propAfter.rationale, undefined);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3b-4 (Item 4): Restricted Jira comments & restricted Confluence JDs never leak across callers with different permissions', async () => {
+  const env = createMockAtlassianEnvironment();
+  // Add a role-restricted Jira comment containing sensitive feedback + score
+  env.jiraComments.get('HIRE-1').push({
+    id: '77001',
+    author: { displayName: 'HR Restricted Director', accountId: 'acct-hr-dir' },
+    created: '2026-11-29T04:00:00.000Z',
+    updated: '2026-11-29T04:00:00.000Z',
+    visibility: { type: 'role', value: 'HR Managers' },
+    body: textToAdf('Scheduling, Documentation & Detail Accuracy (1/4): SECRET_HR_NOTE walked through failed background check.')
+  });
+
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctxA = { accountId: 'acct-user-a', extension: { issue: { key: 'HIRE-1' } } };
+  const ctxB = { accountId: 'acct-user-b', extension: { issue: { key: 'HIRE-1' } } };
+  const hubCtxC = { accountId: 'acct-user-c', extension: { project: { key: 'HIRE' } } };
+  try {
+    // 1. User A (can see restricted comment + Confluence JD) builds kit and analyzes feedback
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctxA });
+    const memoA = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctxA });
+    assert.equal(memoA.ok, true);
+    assert.equal(memoA.memo.excludedRestrictedCommentCount, 1);
+    assert.doesNotMatch(JSON.stringify(memoA.memo), /SECRET_HR_NOTE/, 'Restricted comment must NEVER enter shared memo');
+
+    // Posting a public draft comment must NOT leak SECRET_HR_NOTE
+    const postedDraft = await panelResolvers.postDraftMemoComment({ context: ctxA });
+    assert.equal(postedDraft.ok, true);
+    const draftComment = env.jiraComments.get('HIRE-1').find((c) => c.id === postedDraft.commentId);
+    assert.doesNotMatch(JSON.stringify(draftComment), /SECRET_HR_NOTE/);
+
+    // 2. User B (CAN view Confluence JD, CANNOT see restricted Jira comment) -> sees zero trace & count === 0
+    env.setCanSeeRestrictedComments(false);
+    const panelB = await panelResolvers.getPanelState({ context: ctxB });
+    assert.equal(panelB.ok, true);
+    assert.equal(panelB.excludedRestrictedCommentCount, 0);
+    assert.doesNotMatch(JSON.stringify(panelB.memo), /SECRET_HR_NOTE/);
+
+    // 3. User C (has Jira access, NO Confluence read access to JD page 55501) -> blocked from Panel, Action, Publish, and redacted in Hub!
+    env.setConfluenceAccess(false);
+    const panelC = await panelResolvers.getPanelState({ context: ctxB });
+    assert.equal(panelC.ok, false);
+    assert.equal(panelC.sourceAccessDenied, true);
+
+    const actionC = await getInterviewKitAction({ issueKey: 'HIRE-1' }, { accountId: 'acct-user-c' });
+    assert.equal(actionC.success, false);
+    assert.equal(actionC.sourceAccessDenied, true);
+
+    const hubC = await hubResolvers.getProjectHubState({ payload: {}, context: hubCtxC });
+    assert.equal(hubC.ok, true);
+    const hire1HubC = hubC.candidates.find((c) => c.key === 'HIRE-1');
+    assert.equal(hire1HubC.sourceAccessRestricted, true);
+    assert.equal(hire1HubC.hasMemo, false);
+    assert.equal(hire1HubC.scoredCount, 0);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3b-5 (Item 5): Confluence update failure aborts without creating an unrestricted root page + parentId support', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+
+    // Publish under restricted parent page 55501 inside space 100
+    const pub1 = await panelResolvers.publishDecisionBriefToConfluence({
+      payload: { spaceId: '100', parentId: '55501' },
+      context: ctx
+    });
+    assert.equal(pub1.ok, true);
+    assert.equal(pub1.page.parentId, '55501');
+    const pageCountAfterPub1 = env.confluencePages.size;
+
+    // Now simulate PUT failure on updating that existing restricted page -> MUST abort, NOT create a new root page!
+    env.setFailConfluenceUpdate(true);
+    const pub2Fail = await panelResolvers.publishDecisionBriefToConfluence({
+      payload: { spaceId: '100', parentId: '55501' },
+      context: ctx
+    });
+    assert.equal(pub2Fail.ok, false);
+    assert.equal(env.confluencePages.size, pageCountAfterPub1, 'Failed page update must NOT silently create a new root page');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3b-6 (Item 6): Split-KVS fallback linked-Task continuity restores linked tasks in Jira with zero duplicates', async () => {
+  const env = createMockAtlassianEnvironment({ includeSubtaskType: false });
+  const confluenceKvs = createMockKvs();
+  const jiraKvs = createMockKvs();
+
+  // Step 1: Confluence contentAction creates candidate + 4 fallback linked Tasks under confluenceKvs
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: confluenceKvs.mockKvs });
+  const confCtx = { accountId: 'acct-hiring-mgr', extension: { content: { id: '55501' } } };
+  let createdKey;
+  try {
+    const created = await confluenceActionResolvers.createCandidateFromJd({
+      payload: { projectKey: 'HIRE', candidateName: 'Jordan Lee', createSubtasks: true },
+      context: confCtx
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.subtasksCreated, 4);
+    assert.equal(confluenceKvs.store.size, 0);
+    createdKey = created.issueKey;
+  } finally {
+    resetAtlassianClients();
+  }
+
+  // Step 2: Open in Jira under separate empty jiraKvs -> linked tasks MUST restore from issuelinks & re-click creates 0 duplicates!
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: jiraKvs.mockKvs });
+  const jiraCtx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: createdKey } } };
+  try {
+    const panel = await panelResolvers.getPanelState({ context: jiraCtx });
+    assert.equal(panel.ok, true);
+    assert.equal(panel.subtasks.length, 4, 'All 4 fallback linked Tasks created from Confluence must restore via issuelinks');
+    assert.ok(panel.subtasks.every((s) => s.mode === 'linked-task'));
+
+    const rerun = await panelResolvers.createInterviewerSubtasks({ context: jiraCtx });
+    assert.equal(rerun.ok, true);
+    assert.equal(rerun.createdCount, 0, 'Re-clicking Create Tasks in Jira must create ZERO duplicate linked tasks');
+    assert.equal(rerun.skippedCount, 4);
   } finally {
     resetAtlassianClients();
   }

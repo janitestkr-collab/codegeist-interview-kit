@@ -4,8 +4,10 @@ import {
   analyzeInterviewerFeedback,
   computeEvidenceFingerprint,
   evaluateApprovalGovernanceGate,
+  isAppGeneratedComment,
   isApprovalCurrentForMemo,
   isCompleteMemo,
+  isRestrictedJiraComment,
   CONFLUENCE_PUBLISH_COMMENT_MARKER,
   HUMAN_AUDIT_COMMENT_MARKER
 } from './domain/feedbackEngine.js';
@@ -26,8 +28,11 @@ import {
   addJiraIssueComment,
   saveInterviewKit,
   loadInterviewKit,
+  loadLegacyKitReference,
   saveDecisionMemo,
   loadDecisionMemo,
+  recordAppCreatedCommentId,
+  loadAppCreatedCommentIds,
   loadHumanApproval,
   loadApprovalHistory,
   loadLegacyUnverifiedApproval,
@@ -68,10 +73,137 @@ function validateIssueKey(rawKey) {
 }
 
 /**
- * Merge persisted KVS subtask records with live native Jira subtasks on the parent issue
- * so role-based tasks created from Confluence (isolated KVS) are immediately visible in Jira.
+ * Verify that the invoking user (via api.asUser()) still has Confluence read access
+ * to the original JD page when a stored kit was derived from Confluence. Fails CLOSED.
  */
-function mergeSubtasksWithLiveJira(kvsSubtasks = [], liveJiraSubtasks = [], kit = null) {
+async function verifyCallerKitSourceAccess(kit, pageAccessCache = null) {
+  if (!kit || kit.source?.type !== 'confluence-page' || !kit.source?.ref) {
+    return { allowed: true };
+  }
+  const pageId = String(kit.source.ref).trim();
+  if (!pageId) return { allowed: true };
+
+  if (pageAccessCache && pageAccessCache.has(pageId)) {
+    return pageAccessCache.get(pageId);
+  }
+  try {
+    await getConfluencePageById(pageId);
+    const result = { allowed: true };
+    if (pageAccessCache) pageAccessCache.set(pageId, result);
+    return result;
+  } catch (err) {
+    const result = {
+      allowed: false,
+      status: err?.status || 403,
+      error: `Source access restricted: you do not have Confluence read permission for the source Job Description page (ID ${pageId}).`
+    };
+    if (pageAccessCache) pageAccessCache.set(pageId, result);
+    return result;
+  }
+}
+
+/**
+ * Compute live caller-scoped evidence freshness (used identically by Panel, Hub,
+ * Decision Brief publishing, and get-interview-kit action so every surface agrees 100%).
+ */
+function evaluateLiveEvidenceState({
+  kit,
+  storedMemo,
+  approval,
+  commentsData,
+  appCommentIds,
+  candidateName = '',
+  issueKey = ''
+}) {
+  const comments = commentsData?.comments || [];
+  const truncated = Boolean(commentsData?.truncated);
+  const excludedRestrictedCommentCount = comments.filter(
+    (c) => !isAppGeneratedComment(c, appCommentIds) && isRestrictedJiraComment(c)
+  ).length;
+
+  const liveEvidenceFingerprint = kit
+    ? computeEvidenceFingerprint({
+        kit,
+        comments,
+        commentsTruncated: truncated,
+        appCommentIds
+      })
+    : null;
+
+  const memoIsStale = Boolean(
+    storedMemo &&
+      (!storedMemo.restrictedCommentsExcluded ||
+        (liveEvidenceFingerprint && storedMemo.evidenceFingerprint !== liveEvidenceFingerprint))
+  );
+
+  // Source-visibility protection: NEVER return an unverified pre-v3.1 cached memo that
+  // may contain restricted comment quotes. Recompute strictly from caller's unrestricted comments.
+  let safeMemo = storedMemo || null;
+  if (storedMemo && !storedMemo.restrictedCommentsExcluded && kit) {
+    safeMemo = analyzeInterviewerFeedback({
+      kit,
+      comments,
+      commentsTruncated: truncated,
+      totalCommentCount: commentsData?.total ?? comments.length,
+      candidateName,
+      issueKey,
+      appCommentIds
+    });
+  } else if (safeMemo) {
+    safeMemo = { ...safeMemo, excludedRestrictedCommentCount };
+  }
+
+  const approvalIsCurrent = Boolean(
+    approval &&
+      storedMemo &&
+      !memoIsStale &&
+      isApprovalCurrentForMemo(approval, storedMemo)
+  );
+
+  return {
+    memo: safeMemo,
+    liveEvidenceFingerprint,
+    memoIsStale,
+    approvalIsCurrent,
+    excludedRestrictedCommentCount
+  };
+}
+
+/**
+ * Resolve live Jira display names for KVS approval entries (which store approverAccountId only,
+ * avoiding permanent personal display-name caching per Atlassian User Privacy Guidelines).
+ */
+async function hydrateApprovalDisplayNames(entries = []) {
+  const nameCache = new Map();
+  const hydrated = [];
+  for (const entry of entries) {
+    const acctId = entry.approverAccountId || entry.reviewerAccountId || '';
+    let resolvedName = entry.reviewerName || '';
+    if (acctId && !resolvedName) {
+      if (!nameCache.has(acctId)) {
+        const user = await getJiraUserByAccountId(acctId);
+        nameCache.set(acctId, user?.displayName || `Atlassian User (${acctId.slice(0, 12)})`);
+      }
+      resolvedName = nameCache.get(acctId);
+    }
+    hydrated.push({
+      ...entry,
+      reviewerName: resolvedName || `Atlassian User (${acctId.slice(0, 12) || 'unknown'})`
+    });
+  }
+  return hydrated;
+}
+
+/**
+ * Merge persisted KVS subtask records with BOTH live native Jira subtasks AND linked
+ * fallback [Interview] tasks so cross-product workflows never lose or duplicate tasks.
+ */
+function mergeSubtasksWithLiveJira(
+  kvsSubtasks = [],
+  liveJiraSubtasks = [],
+  kit = null,
+  liveLinkedTasks = []
+) {
   const byKey = new Map();
   for (const item of kvsSubtasks) {
     if (item?.issueKey) {
@@ -79,7 +211,11 @@ function mergeSubtasksWithLiveJira(kvsSubtasks = [], liveJiraSubtasks = [], kit 
     }
   }
   const competencies = kit?.competencies || [];
-  for (const st of liveJiraSubtasks || []) {
+  const allLive = [
+    ...(liveJiraSubtasks || []).map((st) => ({ ...st, mode: 'subtask' })),
+    ...(liveLinkedTasks || []).map((lt) => ({ ...lt, mode: lt.mode || 'linked-task' }))
+  ];
+  for (const st of allLive) {
     if (!st?.key) continue;
     if (byKey.has(st.key)) {
       byKey.set(st.key, { ...byKey.get(st.key), status: st.status || byKey.get(st.key).status });
@@ -97,7 +233,7 @@ function mergeSubtasksWithLiveJira(kvsSubtasks = [], liveJiraSubtasks = [], kit 
       issueKey: st.key,
       summary: st.summary,
       status: st.status || 'To Do',
-      mode: 'subtask'
+      mode: st.mode || 'subtask'
     });
   }
   return [...byKey.values()];
@@ -121,6 +257,7 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
   let sourceType = 'jira-description';
   let sourceRef = issue.key;
   let sourceTitle = issue.summary;
+  let sourceFallbackWarning = null;
 
   if (confluencePageId) {
     const page = await getConfluencePageById(String(confluencePageId).trim());
@@ -144,6 +281,7 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
         sourceRef = page.id;
         sourceTitle = page.title;
       } catch (err) {
+        sourceFallbackWarning = `Could not read linked Confluence JD Page ID ${refMatch[1]} (${err.message}); initialized from Jira issue description instead.`;
         console.warn(`Could not fetch linked Confluence page for ${validKey}; falling back to Jira description:`, err.message);
       }
     }
@@ -166,12 +304,13 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
     ok: true,
     issueKey: issue.key,
     kit,
-    mirrorStatus
+    mirrorStatus,
+    sourceFallbackWarning
   };
 }
 
 /**
- * Shared orchestration for analyzing ALL paginated Jira candidate feedback comments
+ * Shared orchestration for analyzing ALL unrestricted paginated Jira candidate feedback comments
  * and drafting a version-fingerprinted decision memo.
  */
 async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = false, context }) {
@@ -193,26 +332,42 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
     }
     const built = await executeBuildInterviewKit({ issueKey: issue.key, context });
     kit = built.kit;
+  } else {
+    const sourceAccess = await verifyCallerKitSourceAccess(kit);
+    if (!sourceAccess.allowed) {
+      throw new Error(sourceAccess.error);
+    }
   }
 
-  const { comments, total, truncated } = await getJiraIssueCommentsPaginated(issue.key);
+  const [commentsData, appCommentIds] = await Promise.all([
+    getJiraIssueCommentsPaginated(issue.key),
+    loadAppCreatedCommentIds(issue.key)
+  ]);
+
   const memo = analyzeInterviewerFeedback({
     kit,
-    comments,
-    commentsTruncated: truncated,
-    totalCommentCount: total,
+    comments: commentsData.comments,
+    commentsTruncated: commentsData.truncated,
+    totalCommentCount: commentsData.total,
     candidateName: issue.summary,
-    issueKey: issue.key
+    issueKey: issue.key,
+    appCommentIds
   });
 
-  const { mirrorStatus } = await saveDecisionMemo(issue.key, memo);
+  // Store 0 for excludedRestrictedCommentCount in shared KVS so users without visibility
+  // to restricted comments never learn whether restricted comments exist.
+  const sharedMemoToSave = { ...memo, excludedRestrictedCommentCount: 0 };
+  const { mirrorStatus } = await saveDecisionMemo(issue.key, sharedMemoToSave);
 
   let postedCommentId = null;
   let commentError = null;
   if (postDraftComment) {
     try {
       const posted = await addJiraIssueComment(issue.key, memo.markdownDraft);
-      postedCommentId = posted?.id || null;
+      postedCommentId = posted?.id ? String(posted.id) : null;
+      if (postedCommentId) {
+        await recordAppCreatedCommentId(issue.key, postedCommentId);
+      }
     } catch (err) {
       commentError = err.message;
     }
@@ -266,7 +421,8 @@ async function executeCreateInterviewerSubtasks({ issueKey, kitOverride = null, 
   }
 
   const liveSubtasks = Array.isArray(issue.subtasks) ? issue.subtasks : [];
-  const assignments = mergeSubtasksWithLiveJira(existingAssignments, liveSubtasks, kit);
+  const liveLinkedTasks = Array.isArray(issue.linkedInterviewTasks) ? issue.linkedInterviewTasks : [];
+  const assignments = mergeSubtasksWithLiveJira(existingAssignments, liveSubtasks, kit, liveLinkedTasks);
   let createdCount = 0;
   let skippedCount = 0;
   const linkWarnings = [];
@@ -455,17 +611,37 @@ export async function getInterviewKitAction(payload, context) {
       return { success: false, error: `Permission denied: you do not have access to view ${issueKey}.` };
     }
 
-    const [kit, memo, approval] = await Promise.all([
+    const [kit, storedMemo, approval, commentsData, appCommentIds] = await Promise.all([
       loadInterviewKit(issueKey),
       loadDecisionMemo(issueKey),
-      loadHumanApproval(issueKey)
+      loadHumanApproval(issueKey),
+      getJiraIssueCommentsPaginated(issueKey),
+      loadAppCreatedCommentIds(issueKey)
     ]);
-    const approvalIsCurrent = isApprovalCurrentForMemo(approval, memo);
-    let memoStatus = memo?.status || 'NOT_DRAFTED';
+
+    if (kit) {
+      const sourceAccess = await verifyCallerKitSourceAccess(kit);
+      if (!sourceAccess.allowed) {
+        return { success: false, sourceAccessDenied: true, error: sourceAccess.error };
+      }
+    }
+
+    const liveState = evaluateLiveEvidenceState({
+      kit,
+      storedMemo,
+      approval,
+      commentsData,
+      appCommentIds,
+      issueKey
+    });
+
+    let memoStatus = liveState.memo?.status || 'NOT_DRAFTED';
     if (approval) {
-      memoStatus = approvalIsCurrent
+      memoStatus = liveState.approvalIsCurrent
         ? `HUMAN_REVIEWED_${approval.decision}`
         : `STALE_REQUIRES_REREVIEW_PRIOR_${approval.decision}`;
+    } else if (liveState.memoIsStale) {
+      memoStatus = 'STALE_MEMO_REANALYZE_REQUIRED';
     }
 
     return {
@@ -473,12 +649,14 @@ export async function getInterviewKitAction(payload, context) {
       issueKey,
       hasKit: Boolean(kit),
       kit: kit || null,
-      hasMemo: Boolean(memo),
+      hasMemo: Boolean(liveState.memo),
       memoStatus,
-      approvalIsCurrent,
-      memoSummary: memo?.summaryBanner || null,
-      vagueFlagCount: memo?.vagueJudgementFlags?.length || 0,
-      missingScoreCount: memo?.missingScores?.length || 0,
+      memoIsStale: liveState.memoIsStale,
+      approvalIsCurrent: liveState.approvalIsCurrent,
+      memoSummary: liveState.memo?.summaryBanner || null,
+      vagueFlagCount: liveState.memo?.vagueJudgementFlags?.length || 0,
+      missingScoreCount: liveState.memo?.missingScores?.length || 0,
+      excludedRestrictedCommentCount: liveState.excludedRestrictedCommentCount,
       humanApproval: approval || null
     };
   } catch (error) {
@@ -505,7 +683,7 @@ export const panelResolvers = {
         return { ok: false, error: `Permission denied: you do not have permission to view ${validKey}.` };
       }
 
-      const [issue, commentsData, storedKit, memo, approvalHistory, kvsSubtasks, publishedPages, currentUser] = await Promise.all([
+      const [issue, commentsData, storedKit, storedMemo, rawApprovalHistory, kvsSubtasks, publishedPages, currentUser, appCommentIds, legacyUnverifiedApproval] = await Promise.all([
         getJiraIssue(validKey),
         getJiraIssueCommentsPaginated(validKey),
         loadInterviewKit(validKey),
@@ -513,13 +691,16 @@ export const panelResolvers = {
         loadApprovalHistory(validKey),
         loadSubtaskAssignments(validKey),
         loadPublishedPages(validKey),
-        getCurrentJiraUser()
+        getCurrentJiraUser(),
+        loadAppCreatedCommentIds(validKey),
+        loadLegacyUnverifiedApproval(validKey)
       ]);
 
       // Cross-product continuity: if candidate was created from Confluence (isolated KVS)
       // with a linked Confluence JD Page ID, auto-materialize its kit into Jira's KVS on first open.
       let kit = storedKit;
       let autoInitializedFromConfluence = false;
+      let autoInitFallbackWarning = null;
       const hasConfluenceAutoInitMarker =
         /Interview\s+Loop\s+Auto-Init\s*:\s*pending/i.test(issue.descriptionText || '') ||
         ((issue.labels || []).includes('interview-loop-candidate') &&
@@ -529,32 +710,47 @@ export const panelResolvers = {
         try {
           const built = await executeBuildInterviewKit({ issueKey: validKey, context });
           kit = built.kit;
-          autoInitializedFromConfluence = true;
+          autoInitializedFromConfluence = kit?.source?.type === 'confluence-page';
+          autoInitFallbackWarning = built.sourceFallbackWarning || null;
         } catch (err) {
+          autoInitFallbackWarning = `Auto-init skipped: ${err.message}`;
           console.warn(`Auto-init from Confluence JD skipped for ${validKey}:`, err.message);
         }
       }
 
-      // Latest verified KVS approval + any unverified legacy Jira property reference (never promoted!)
+      // Source-visibility protection: if kit came from a Confluence page, re-verify caller can view that page
+      if (kit) {
+        const sourceAccess = await verifyCallerKitSourceAccess(kit);
+        if (!sourceAccess.allowed) {
+          return {
+            ok: false,
+            sourceAccessDenied: true,
+            error: sourceAccess.error
+          };
+        }
+      }
+
+      const legacyKitReference = !kit ? await loadLegacyKitReference(validKey) : null;
+      const approvalHistory = await hydrateApprovalDisplayNames(rawApprovalHistory);
       const approval = approvalHistory.length > 0 ? approvalHistory[approvalHistory.length - 1] : null;
-      const legacyUnverifiedApproval = !approval ? await loadLegacyUnverifiedApproval(validKey) : null;
 
-      // Compute live evidence fingerprint to detect if feedback changed since memo or approval
-      const liveEvidenceFingerprint = kit
-        ? computeEvidenceFingerprint({
-            kit,
-            comments: commentsData.comments,
-            commentsTruncated: commentsData.truncated
-          })
-        : null;
-      const memoIsStale = Boolean(memo && liveEvidenceFingerprint && memo.evidenceFingerprint !== liveEvidenceFingerprint);
-      const approvalIsCurrent = Boolean(
-        approval &&
-          !memoIsStale &&
-          isApprovalCurrentForMemo(approval, memo)
+      // Compute live caller-scoped evidence state (unrestricted comments only)
+      const liveState = evaluateLiveEvidenceState({
+        kit,
+        storedMemo,
+        approval,
+        commentsData,
+        appCommentIds,
+        candidateName: issue.summary,
+        issueKey: validKey
+      });
+
+      const subtasks = mergeSubtasksWithLiveJira(
+        kvsSubtasks,
+        issue.subtasks,
+        kit,
+        issue.linkedInterviewTasks
       );
-
-      const subtasks = mergeSubtasksWithLiveJira(kvsSubtasks, issue.subtasks, kit);
 
       let confluencePages = [];
       let confluenceSpaces = [];
@@ -573,14 +769,17 @@ export const panelResolvers = {
         commentCount: commentsData.comments.length,
         totalCommentCount: commentsData.total,
         commentsTruncated: commentsData.truncated,
+        excludedRestrictedCommentCount: liveState.excludedRestrictedCommentCount,
         permissions,
         kit: kit || null,
+        legacyKitReference,
         autoInitializedFromConfluence,
-        memo: memo || null,
-        memoIsStale,
-        liveEvidenceFingerprint,
+        autoInitFallbackWarning,
+        memo: liveState.memo,
+        memoIsStale: liveState.memoIsStale,
+        liveEvidenceFingerprint: liveState.liveEvidenceFingerprint,
         approval,
-        approvalIsCurrent,
+        approvalIsCurrent: liveState.approvalIsCurrent,
         legacyUnverifiedApproval,
         approvalHistory,
         currentUser: currentUser || null,
@@ -630,12 +829,40 @@ export const panelResolvers = {
       if (!perms.canBrowse || !perms.canComment) {
         return { ok: false, error: 'Permission denied: Jira Add Comments permission is required to post a draft memo.' };
       }
-      const memo = await loadDecisionMemo(issueKey);
-      if (!memo) {
+      const [issue, kit, storedMemo, commentsData, appCommentIds] = await Promise.all([
+        getJiraIssue(issueKey),
+        loadInterviewKit(issueKey),
+        loadDecisionMemo(issueKey),
+        getJiraIssueCommentsPaginated(issueKey),
+        loadAppCreatedCommentIds(issueKey)
+      ]);
+      if (kit) {
+        const sourceAccess = await verifyCallerKitSourceAccess(kit);
+        if (!sourceAccess.allowed) {
+          return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
+        }
+      }
+      if (!storedMemo) {
         return { ok: false, error: 'Draft a decision memo first before posting it as a comment.' };
       }
-      const posted = await addJiraIssueComment(issueKey, memo.markdownDraft);
-      return { ok: true, commentId: posted?.id || null };
+      // Always post strictly from unrestricted live comments so restricted Jira comments never leak publicly
+      const liveMemo = kit
+        ? analyzeInterviewerFeedback({
+            kit,
+            comments: commentsData.comments,
+            commentsTruncated: commentsData.truncated,
+            totalCommentCount: commentsData.total,
+            candidateName: issue.summary,
+            issueKey,
+            appCommentIds
+          })
+        : storedMemo;
+      const posted = await addJiraIssueComment(issueKey, liveMemo.markdownDraft);
+      const commentId = posted?.id ? String(posted.id) : null;
+      if (commentId) {
+        await recordAppCreatedCommentId(issueKey, commentId);
+      }
+      return { ok: true, commentId };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -696,12 +923,30 @@ export const panelResolvers = {
         return { ok: false, error: 'Please enter at least 10 characters of evidence-based rationale.' };
       }
 
-      // 2. Verify complete, fresh memo bound to live Jira comments
-      const [kit, memo, commentsData] = await Promise.all([
+      // 1b. Require explicit reviewed memo fingerprint so caller proves which exact evidence version they inspected
+      const expectedFp = String(expectedMemoFingerprint || '').trim();
+      if (!expectedFp) {
+        return {
+          ok: false,
+          missingMemoFingerprint: true,
+          error: 'Missing expectedMemoFingerprint: reload and review the current Draft Decision Memo before approving.'
+        };
+      }
+
+      // 2. Verify complete, fresh, unrestricted memo bound to live Jira comments + source JD visibility
+      const [kit, memo, commentsData, appCommentIds] = await Promise.all([
         loadInterviewKit(issueKey),
         loadDecisionMemo(issueKey),
-        getJiraIssueCommentsPaginated(issueKey)
+        getJiraIssueCommentsPaginated(issueKey),
+        loadAppCreatedCommentIds(issueKey)
       ]);
+
+      if (kit) {
+        const sourceAccess = await verifyCallerKitSourceAccess(kit);
+        if (!sourceAccess.allowed) {
+          return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
+        }
+      }
 
       if (!kit || !isCompleteMemo(memo)) {
         return {
@@ -714,10 +959,11 @@ export const panelResolvers = {
       const liveFingerprint = computeEvidenceFingerprint({
         kit,
         comments: commentsData.comments,
-        commentsTruncated: commentsData.truncated
+        commentsTruncated: commentsData.truncated,
+        appCommentIds
       });
 
-      if (memo.evidenceFingerprint !== liveFingerprint) {
+      if (!memo.restrictedCommentsExcluded || memo.evidenceFingerprint !== liveFingerprint) {
         return {
           ok: false,
           staleMemo: true,
@@ -725,7 +971,7 @@ export const panelResolvers = {
         };
       }
 
-      if (expectedMemoFingerprint && String(expectedMemoFingerprint).trim() !== liveFingerprint) {
+      if (expectedFp !== liveFingerprint) {
         return {
           ok: false,
           staleMemo: true,
@@ -749,12 +995,20 @@ export const panelResolvers = {
         };
       }
 
-      // 4. Authoritative signer identity from Jira /myself (NEVER spoofable client-typed name)
-      const me = (await getCurrentJiraUser()) || (await getJiraUserByAccountId(accountId));
+      // 4. Authoritative signer identity (Jira /myself -> /user fallback -> context.accountId; never client input)
+      let signerResolutionSource = 'jira-myself';
+      let me = await getCurrentJiraUser();
+      if (!me) {
+        signerResolutionSource = 'jira-user-lookup';
+        me = await getJiraUserByAccountId(accountId);
+      }
+      if (!me) {
+        signerResolutionSource = 'forge-context-accountId';
+      }
       const authoritativeAccountId = me?.accountId || accountId;
       const authoritativeDisplayName = me?.displayName || `Atlassian User (${authoritativeAccountId})`;
 
-      // 5. Atomic per-entry append with FAIL_IF_EXISTS + transact + idempotency key
+      // 5. Reservation-first atomic append (stores approverAccountId only in KVS — no stale display-name cache!)
       const committed = await appendHumanApproval(
         issueKey,
         {
@@ -762,8 +1016,7 @@ export const panelResolvers = {
           decision,
           rationale: String(rationale).trim(),
           approverAccountId: authoritativeAccountId,
-          reviewerAccountId: authoritativeAccountId,
-          reviewerName: authoritativeDisplayName,
+          signerResolutionSource,
           approvedAt: new Date().toISOString(),
           approvedMemoFingerprint: liveFingerprint,
           approvedMemoGeneratedAt: memo.generatedAt,
@@ -775,7 +1028,7 @@ export const panelResolvers = {
         { idempotencyKey }
       );
 
-      // 6. Optional Jira audit comment (strictly opt-in, decoupled so failure never loses KVS approval)
+      // 6. Optional Jira audit comment (strictly opt-in, omits raw accountId, decoupled from KVS commit)
       let postedAuditCommentId = null;
       let auditCommentError = null;
       if (postAuditComment === true && !committed.idempotentReplay) {
@@ -792,24 +1045,32 @@ export const panelResolvers = {
                 HUMAN_AUDIT_COMMENT_MARKER,
                 `Audit Entry #${committed.approval.sequence} (${committed.approval.entryId})`,
                 `Human Decision: ${committed.approval.decision.replace(/_/g, ' ')}`,
-                `Approver Account: ${committed.approval.approverAccountId}`,
                 `Evidence Fingerprint: ${liveFingerprint.slice(0, 16)}`,
                 `Timestamp (UTC): ${committed.approval.approvedAt}`,
                 ackNote,
                 `Evidence-Based Rationale: ${committed.approval.rationale}`
               ].join('\n')
             );
-            postedAuditCommentId = posted?.id || null;
+            postedAuditCommentId = posted?.id ? String(posted.id) : null;
+            if (postedAuditCommentId) {
+              await recordAppCreatedCommentId(issueKey, postedAuditCommentId);
+            }
           } catch (err) {
             auditCommentError = `Approval durably saved (#${committed.approval.sequence}), but optional Jira audit comment failed: ${err.message}`;
           }
         }
       }
 
+      const hydratedHistory = await hydrateApprovalDisplayNames(committed.history);
+      const hydratedApproval = {
+        ...committed.approval,
+        reviewerName: authoritativeDisplayName
+      };
+
       return {
         ok: true,
-        approval: committed.approval,
-        approvalHistory: committed.history,
+        approval: hydratedApproval,
+        approvalHistory: hydratedHistory,
         idempotentReplay: committed.idempotentReplay,
         mirrorStatus: committed.mirrorStatus,
         pointerCommitWarning: committed.pointerCommitWarning || null,
@@ -855,6 +1116,10 @@ export const panelResolvers = {
       if (!kit) {
         return { ok: false, error: 'Build an interview kit first before publishing to Confluence.' };
       }
+      const sourceAccess = await verifyCallerKitSourceAccess(kit);
+      if (!sourceAccess.allowed) {
+        return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
+      }
 
       const title = `Interview Kit: ${kit.roleTitle} (${issue.key})`.slice(0, 250);
       const htmlBody = buildInterviewKitConfluenceHtml({
@@ -865,6 +1130,7 @@ export const panelResolvers = {
 
       const page = await publishAppOwnedConfluencePage({
         spaceId,
+        parentId: payload?.parentId || null,
         title,
         htmlBody,
         existingPageId: publishedPages?.kitPage?.pageId || null,
@@ -876,6 +1142,7 @@ export const panelResolvers = {
         pageId: page.id,
         title: page.title,
         spaceId: page.spaceId,
+        parentId: page.parentId || null,
         webUrlPath: page.webUrlPath,
         versionNumber: page.versionNumber,
         publishedAt: new Date().toISOString()
@@ -885,7 +1152,7 @@ export const panelResolvers = {
       let commentWarning = null;
       if (perms.canComment) {
         try {
-          await addJiraIssueComment(
+          const posted = await addJiraIssueComment(
             issue.key,
             [
               CONFLUENCE_PUBLISH_COMMENT_MARKER,
@@ -893,6 +1160,9 @@ export const panelResolvers = {
               `Path: ${page.webUrlPath}`
             ].join('\n')
           );
+          if (posted?.id) {
+            await recordAppCreatedCommentId(issue.key, posted.id);
+          }
         } catch (err) {
           commentWarning = `Confluence page published, but Jira link comment failed: ${err.message}`;
         }
@@ -928,28 +1198,37 @@ export const panelResolvers = {
         };
       }
 
-      const [issue, kit, memo, approvalHistory, publishedPages, commentsData] = await Promise.all([
+      const [issue, kit, storedMemo, approvalHistory, publishedPages, commentsData, appCommentIds] = await Promise.all([
         getJiraIssue(issueKey),
         loadInterviewKit(issueKey),
         loadDecisionMemo(issueKey),
         loadApprovalHistory(issueKey),
         loadPublishedPages(issueKey),
-        getJiraIssueCommentsPaginated(issueKey)
+        getJiraIssueCommentsPaginated(issueKey),
+        loadAppCreatedCommentIds(issueKey)
       ]);
-      if (!memo) {
+      if (kit) {
+        const sourceAccess = await verifyCallerKitSourceAccess(kit);
+        if (!sourceAccess.allowed) {
+          return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
+        }
+      }
+      if (!storedMemo) {
         return { ok: false, error: 'Draft a decision memo first before publishing to Confluence.' };
       }
 
-      const liveFingerprint = kit
-        ? computeEvidenceFingerprint({
-            kit,
-            comments: commentsData.comments,
-            commentsTruncated: commentsData.truncated
-          })
-        : null;
       const approval = approvalHistory.length > 0 ? approvalHistory[approvalHistory.length - 1] : null;
-      const memoMatchesLive = !liveFingerprint || memo.evidenceFingerprint === liveFingerprint;
-      const approvalIsCurrent = Boolean(approval && memoMatchesLive && isApprovalCurrentForMemo(approval, memo));
+      const liveState = evaluateLiveEvidenceState({
+        kit,
+        storedMemo,
+        approval,
+        commentsData,
+        appCommentIds,
+        candidateName: issue.summary,
+        issueKey
+      });
+      const memo = liveState.memo;
+      const approvalIsCurrent = liveState.approvalIsCurrent;
 
       const statusTag = approvalIsCurrent
         ? 'Approved'
@@ -969,6 +1248,7 @@ export const panelResolvers = {
 
       const page = await publishAppOwnedConfluencePage({
         spaceId,
+        parentId: payload?.parentId || null,
         title,
         htmlBody,
         existingPageId: publishedPages?.decisionPage?.pageId || null,
@@ -980,6 +1260,7 @@ export const panelResolvers = {
         pageId: page.id,
         title: page.title,
         spaceId: page.spaceId,
+        parentId: page.parentId || null,
         webUrlPath: page.webUrlPath,
         versionNumber: page.versionNumber,
         approvalStatus: approvalIsCurrent
@@ -994,7 +1275,7 @@ export const panelResolvers = {
       let commentWarning = null;
       if (perms.canComment) {
         try {
-          await addJiraIssueComment(
+          const posted = await addJiraIssueComment(
             issue.key,
             [
               CONFLUENCE_PUBLISH_COMMENT_MARKER,
@@ -1002,6 +1283,9 @@ export const panelResolvers = {
               `Path: ${page.webUrlPath}`
             ].join('\n')
           );
+          if (posted?.id) {
+            await recordAppCreatedCommentId(issue.key, posted.id);
+          }
         } catch (err) {
           commentWarning = `Confluence page published, but Jira link comment failed: ${err.message}`;
         }
@@ -1053,9 +1337,10 @@ export const hubResolvers = {
         (i) => !i.isSubtask && !(i.labels || []).includes('interview-loop-subtask')
       );
 
+      const pageAccessCache = new Map();
       const hydrated = await Promise.all(
         nonSubtaskIssues.map(async (issue) => {
-          const [kit, memo, approvalHistory, kvsSubtasks, publishedPages] = await Promise.all([
+          const [kit, storedMemo, approvalHistory, kvsSubtasks, publishedPages] = await Promise.all([
             loadInterviewKit(issue.key),
             loadDecisionMemo(issue.key),
             loadApprovalHistory(issue.key),
@@ -1064,18 +1349,81 @@ export const hubResolvers = {
           ]);
 
           const approval = approvalHistory.length > 0 ? approvalHistory[approvalHistory.length - 1] : null;
-          const approvalIsCurrent = isApprovalCurrentForMemo(approval, memo);
           const subtasks = mergeSubtasksWithLiveJira(kvsSubtasks, issue.subtasks, kit);
 
           const isHiringCandidate = Boolean(
             kit ||
-              memo ||
+              storedMemo ||
               approval ||
               (issue.labels || []).includes('interview-loop-demo') ||
               (issue.labels || []).includes('interview-loop-candidate') ||
               /Confluence\s+JD\s+Page\s+ID\s*:\s*\d+/i.test(issue.descriptionText || '') ||
               /^Candidate\s*:/i.test(issue.summary || '')
           );
+
+          // Source visibility check for Confluence-sourced kits (cached per JD page ID)
+          const sourceAccess = kit ? await verifyCallerKitSourceAccess(kit, pageAccessCache) : { allowed: true };
+          if (!sourceAccess.allowed) {
+            return {
+              key: issue.key,
+              summary: issue.summary,
+              jiraStatus: issue.status,
+              isHiringCandidate,
+              sourceAccessRestricted: true,
+              roleTitle: 'Restricted Confluence JD',
+              workplaceSetting: null,
+              hasKit: true,
+              competencyCount: 0,
+              customCompetencyCount: 0,
+              scoredCount: 0,
+              averageScore: null,
+              hasMemo: false,
+              memoIsStale: false,
+              evidenceReadiness: 'SOURCE_ACCESS_RESTRICTED',
+              vagueFlagCount: 0,
+              biasFlagCount: 0,
+              missingScoreCount: 0,
+              calibrationGapCount: 0,
+              approvalDecision: null,
+              approvalIsCurrent: false,
+              approvalHistoryCount: 0,
+              approvedAt: null,
+              subtaskCount: subtasks.length,
+              hasPublishedKit: false,
+              hasPublishedDecision: false,
+              isDemo: (issue.labels || []).includes('interview-loop-demo')
+            };
+          }
+
+          // Live freshness verification: use the EXACT same live-comment fingerprint check as Panel
+          // and get-interview-kit so Hub NEVER reports an outdated approval as current!
+          let memo = storedMemo;
+          let memoIsStale = false;
+          let approvalIsCurrent = false;
+          if (kit && (storedMemo || approval)) {
+            try {
+              const [commentsData, appCommentIds] = await Promise.all([
+                getJiraIssueCommentsPaginated(issue.key),
+                loadAppCreatedCommentIds(issue.key)
+              ]);
+              const liveState = evaluateLiveEvidenceState({
+                kit,
+                storedMemo,
+                approval,
+                commentsData,
+                appCommentIds,
+                candidateName: issue.summary,
+                issueKey: issue.key
+              });
+              memo = liveState.memo;
+              memoIsStale = liveState.memoIsStale;
+              approvalIsCurrent = liveState.approvalIsCurrent;
+            } catch {
+              // Fail CLOSED if live freshness check fails — never claim an approval is current unverified
+              approvalIsCurrent = false;
+              memoIsStale = Boolean(storedMemo);
+            }
+          }
 
           const competencyCount = kit?.competencies?.length || 0;
           const evidenceRows = memo?.evidenceTable || [];
@@ -1089,6 +1437,7 @@ export const hubResolvers = {
             summary: issue.summary,
             jiraStatus: issue.status,
             isHiringCandidate,
+            sourceAccessRestricted: false,
             roleTitle: kit?.roleTitle || 'Kit not built yet',
             workplaceSetting: kit?.workplaceSetting || null,
             hasKit: Boolean(kit),
@@ -1097,6 +1446,7 @@ export const hubResolvers = {
             scoredCount: scoredRows.length,
             averageScore,
             hasMemo: Boolean(memo),
+            memoIsStale,
             evidenceReadiness: memo?.evidenceReadiness || 'NOT_ANALYZED',
             vagueFlagCount: memo?.vagueJudgementFlags?.length || 0,
             biasFlagCount: memo?.biasRiskFlags?.length || 0,
@@ -1105,7 +1455,6 @@ export const hubResolvers = {
             approvalDecision: approval?.decision || null,
             approvalIsCurrent,
             approvalHistoryCount: approvalHistory.length,
-            approverAccountId: approval?.approverAccountId || approval?.reviewerAccountId || null,
             approvedAt: approval?.approvedAt || null,
             subtaskCount: subtasks.length,
             hasPublishedKit: Boolean(publishedPages?.kitPage),
