@@ -773,4 +773,86 @@ test('G3d: Kit omits excerpt & candidate summary, fingerprint is content-stable 
   assert.ok(truncLine);
   assert.match(truncLine, /1 unrestricted feedback comment/);
   assert.doesNotMatch(truncLine, /3 unrestricted|First 3/);
+  assert.equal(truncatedMemo.totalCommentCount, null, 'Truncated memo must not report an estimated unfiltered totalCommentCount');
+});
+
+test('G3e: Zero emails/raw highlights in kit, criteria edits invalidate fingerprint (updated timestamp does not), and Custom Competency #1 (3/4) scores accurately', () => {
+  // 1. Fictional email in JD description & custom competency is completely redacted; roleHighlights omitted
+  const jdWithEmail = `
+    <h2>Clinic Operations Coordinator</h2>
+    <p>Contact hiring lead at hr-lead@oakridge-example.test for scheduling EHR intakes and clinic sanitization.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>Pediatric Audit</td><td>lead@oakridge-example.test</td><td>Verify 1 sample chart per shift; escalate to ops@oakridge-example.test</td></tr>
+      </tbody>
+    </table>
+  `;
+  const kitV1 = generateInterviewKit({
+    roleTitle: 'Clinic Operations Coordinator',
+    jdText: jdWithEmail,
+    sourceType: 'confluence-page',
+    sourceRef: '9999',
+    issueKey: 'HIRE-E1'
+  });
+  assert.equal(kitV1.roleHighlights, undefined, 'roleHighlights must not be persisted on kit');
+  assert.doesNotMatch(JSON.stringify(kitV1), /oakridge-example\.test|@/, 'Zero email addresses may appear anywhere in generated kit');
+
+  // 2. Changing custom criteria from "1 sample" -> "5 samples" MUST change evidenceFingerprint
+  const kitV2 = generateInterviewKit({
+    roleTitle: 'Clinic Operations Coordinator',
+    jdText: jdWithEmail.replace('Verify 1 sample chart', 'Verify 5 sample charts'),
+    sourceType: 'confluence-page',
+    sourceRef: '9999',
+    issueKey: 'HIRE-E1'
+  });
+  const baseComment = {
+    id: 'c1',
+    authorName: 'Dr. Hannah Sato',
+    authorAccountId: 'acct-sato',
+    updated: '2026-11-29T01:00:00.000Z',
+    bodyText: 'Interviewer: Dr. Hannah Sato\nCustom Competency #1 (3/4): Verified 12 pediatric intake charts with zero errors and escalated one allergy flag cleanly.'
+  };
+  const fpV1 = computeEvidenceFingerprint({ kit: kitV1, comments: [baseComment] });
+  const fpV2 = computeEvidenceFingerprint({ kit: kitV2, comments: [baseComment] });
+  assert.notEqual(fpV1, fpV2, 'Changing JD evaluation criteria (lookFor / source content) MUST invalidate prior fingerprint');
+
+  // Touching ONLY comment.updated timestamp without changing content keeps the exact same fingerprint
+  const fpSameContentDiffTime = computeEvidenceFingerprint({
+    kit: kitV1,
+    comments: [{ ...baseComment, updated: '2026-11-29T09:59:59.000Z' }]
+  });
+  assert.equal(fpV1, fpSameContentDiffTime, 'Changing only comment.updated timestamp without changing content must keep the same fingerprint');
+
+  // 3. Feedback following sub-task/fallback template ("Custom Competency #1 (3/4)") maps to 1st custom competency with EXACTLY 1 score
+  const memoCustom = analyzeInterviewerFeedback({
+    kit: kitV1,
+    comments: [baseComment],
+    issueKey: 'HIRE-E1'
+  });
+  const customRow = memoCustom.evidenceTable.find((r) => r.competencyName === 'Pediatric Audit');
+  assert.ok(customRow);
+  assert.equal(customRow.scoreCount, 1, 'Custom Competency #1 (3/4) must score exactly 1 on the 1st custom competency');
+  assert.equal(customRow.averageScore, 3);
+  const totalScores = memoCustom.evidenceTable.reduce((sum, r) => sum + r.scoreCount, 0);
+  assert.equal(totalScores, 1, 'Total scores across all competencies must be exactly 1');
+
+  // 4. Fallback linked Task on a Jira-description kit ALSO hides custom competency criteria
+  const jiraCustomKit = generateInterviewKit({
+    roleTitle: 'Clinic Operations Coordinator',
+    jdText: jdWithEmail,
+    sourceType: 'jira-description',
+    sourceRef: 'HIRE-E1',
+    issueKey: 'HIRE-E1'
+  });
+  const fallbackDesc = buildSubtaskDescription({
+    kit: jiraCustomKit,
+    competency: jiraCustomKit.competencies[0],
+    parentIssueKey: 'HIRE-E1',
+    candidateName: 'Priya Nair',
+    isFallbackLinkedTask: true
+  });
+  assert.doesNotMatch(fallbackDesc, /Pediatric Audit|Verify 1 sample|Priya Nair/);
+  assert.match(fallbackDesc, /Custom Competency #1/);
 });

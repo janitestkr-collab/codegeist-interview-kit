@@ -362,13 +362,42 @@ export async function readJiraIssuePropertyWithStatus(issueKey, propertyKey) {
 }
 
 // ============================================================================
-// Forge KVS Persistence — Single-Atomic-Write Decisions + Read-Only Legacy Support
-// (Zero Jira issue-property writes in v3.2+; zero comment quotes/names in KVS memos)
+// Forge KVS Persistence — Strongly-Consistent Latest Decision + Atomic Lock
+// (Zero Jira issue-property writes in v3.2+; zero emails or comment quotes in KVS)
 // ============================================================================
 
+const KVS_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+
+/**
+ * Recursively redact any email address (real or fictional) before persisting into Forge KVS.
+ */
+export function stripEmailsForKvs(value) {
+  if (typeof value === 'string') {
+    return value.replace(KVS_EMAIL_RE, '[email-omitted]');
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripEmailsForKvs(item));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = stripEmailsForKvs(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function saveInterviewKit(issueKey, kit) {
-  await activeKvs.set(`kit:${issueKey}`, kit);
-  return { kit };
+  const sanitized = stripEmailsForKvs(kit);
+  if (sanitized && typeof sanitized === 'object') {
+    delete sanitized.roleHighlights;
+    if (sanitized.source && typeof sanitized.source === 'object') {
+      delete sanitized.source.excerpt;
+    }
+  }
+  await activeKvs.set(`kit:${issueKey}`, sanitized);
+  return { kit: sanitized };
 }
 
 export async function loadInterviewKit(issueKey) {
@@ -449,7 +478,7 @@ function computeDecisionRequestHash(entry) {
   const canonical = JSON.stringify({
     approverAccountId: String(entry?.approverAccountId || ''),
     decision: String(entry?.decision || ''),
-    rationale: String(entry?.rationale || '').trim(),
+    rationale: stripEmailsForKvs(String(entry?.rationale || '').trim()),
     approvedMemoFingerprint: String(entry?.approvedMemoFingerprint || ''),
     flagsExplicitlyAcknowledged: Boolean(entry?.flagsExplicitlyAcknowledged)
   });
@@ -458,6 +487,36 @@ function computeDecisionRequestHash(entry) {
 
 export function buildDecisionKey(issueKey, evidenceFingerprint) {
   return `decision:${issueKey}:${String(evidenceFingerprint || '').trim()}`;
+}
+
+export function buildLatestDecisionKey(issueKey) {
+  return `latest-decision:${issueKey}`;
+}
+
+/**
+ * Strongly-consistent pointer sync for the issue's latest decision (`latest-decision:<issueKey>`)
+ * plus fingerprint tracking (`decision-index:<issueKey>`). Called on BOTH fresh writes AND
+ * idempotent replays so a 503 after `FAIL_IF_EXISTS` ALWAYS repairs the direct pointer before
+ * returning success to the caller.
+ */
+async function syncLatestDecisionPointer(issueKey, record) {
+  const latestKey = buildLatestDecisionKey(issueKey);
+  const existingLatest = await activeKvs.get(latestKey);
+  const shouldAdvanceLatest =
+    !existingLatest ||
+    existingLatest.entryId === record.entryId ||
+    String(record.approvedAt || '') >= String(existingLatest.approvedAt || '');
+  if (shouldAdvanceLatest) {
+    await activeKvs.set(latestKey, record);
+  }
+  // Keep fingerprint index repaired for direct-key privacy cleanup across rounds
+  const idxKey = `decision-index:${issueKey}`;
+  const existingIdx = await activeKvs.get(idxKey);
+  const fps = Array.isArray(existingIdx?.fingerprints) ? [...existingIdx.fingerprints] : [];
+  if (record.approvedMemoFingerprint && !fps.includes(record.approvedMemoFingerprint)) {
+    fps.push(record.approvedMemoFingerprint);
+    await activeKvs.set(idxKey, { fingerprints: fps.slice(-100), updatedAt: new Date().toISOString() });
+  }
 }
 
 /**
@@ -514,7 +573,7 @@ export async function recordImmutableDecision(issueKey, decisionData, { idempote
     entryId: `dec-${fp.slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`,
     issueKey,
     decision: decisionData.decision,
-    rationale: String(decisionData.rationale || '').trim(),
+    rationale: stripEmailsForKvs(String(decisionData.rationale || '').trim()),
     approverAccountId: String(decisionData.approverAccountId || ''),
     signerResolutionSource: decisionData.signerResolutionSource || 'jira-myself',
     approvedAt: decisionData.approvedAt || new Date().toISOString(),
@@ -531,19 +590,9 @@ export async function recordImmutableDecision(issueKey, decisionData, { idempote
 
   try {
     await activeKvs.set(decisionKey, candidateRecord, { keyPolicy: 'FAIL_IF_EXISTS' });
-    // Best-effort non-authoritative read-acceleration index (`decision-index:<issueKey>`) so
-    // direct strongly-consistent reads find prior decisions immediately even if kvs.query() lags.
-    try {
-      const idxKey = `decision-index:${issueKey}`;
-      const existingIdx = await activeKvs.get(idxKey);
-      const fps = Array.isArray(existingIdx?.fingerprints) ? [...existingIdx.fingerprints] : [];
-      if (!fps.includes(fp)) {
-        fps.push(fp);
-        await activeKvs.set(idxKey, { fingerprints: fps.slice(-100), updatedAt: new Date().toISOString() });
-      }
-    } catch {
-      // Non-fatal: canonical decision record is already durably committed under decisionKey
-    }
+    // Strongly-consistent latest-decision pointer & index sync (throws on transient failure so
+    // caller retries and repairs via the idempotentReplay branch below — never leaves silent orphans!)
+    await syncLatestDecisionPointer(issueKey, candidateRecord);
     return {
       ok: true,
       approval: candidateRecord,
@@ -560,6 +609,8 @@ export async function recordImmutableDecision(issueKey, decisionData, { idempote
       throw new Error(`Conditional write conflict on ${decisionKey}, but existing record could not be read.`);
     }
     if (existing.requestHash === requestHash) {
+      // Repair strongly-consistent latest-decision pointer & index in case prior call failed after FAIL_IF_EXISTS
+      await syncLatestDecisionPointer(issueKey, existing);
       return {
         ok: true,
         approval: existing,
@@ -572,53 +623,94 @@ export async function recordImmutableDecision(issueKey, decisionData, { idempote
       approval: existing,
       idempotentReplay: false,
       alreadyDecidedForEvidence: true,
-      error: `An immutable human decision (${String(existing.decision || '').replace(/_/g, ' ')}) is already recorded for this exact evidence version. Add new debrief/feedback evidence to Jira before recording another decision.`
+      error: `A human decision (${String(existing.decision || '').replace(/_/g, ' ')}) is already recorded for this exact evidence version. Update the JD criteria or add new interview feedback in Jira before recording another decision.`
     };
   }
 }
 
 /**
- * Strictly READ-ONLY loader unifying:
- * 1. Direct strongly-consistent read of `decision:<issueKey>:<liveEvidenceFingerprint>` (if provided)
- * 2. All v3.2+ atomic decisions under `decision:<issueKey>:`
- * 3. Read-only legacy KVS records (`approval-entry:<issueKey>:*`, `approvalHistory:<issueKey>`,
- *    `approval:<issueKey>`, `legacy-approval-ref:<issueKey>`) with exact provenance preserved
- * 4. Read-only legacy Jira issue property (`interview-loop-approval`) with explicit 503 error reporting
+ * Strictly READ-ONLY loader centered on strongly-consistent direct KVS keys:
+ * 1. Direct O(1) `decision:<issueKey>:<liveEvidenceFingerprint>`
+ * 2. Direct O(1) `latest-decision:<issueKey>` (strongly consistent latest human decision!)
+ * 3. Direct O(1) `decision-index:<issueKey>` + read-only legacy KVS keys (`approval:`, `approvalHistory:`, `legacy-approval-ref:`)
+ * 4. Optional prefix scan fallback + read-only legacy Jira property (`interview-loop-approval`)
  *
+ * FAIL-EXPLICIT: if a direct KVS read throws an error (outage/503), returns
+ * `decisionReadStatus: 'UNAVAILABLE'` + `decisionReadError` instead of silently showing 0 decisions!
  * NEVER mutates or deletes any legacy record.
  */
 export async function loadIssueDecisions(issueKey, { liveEvidenceFingerprint = null } = {}) {
-  const [
-    directCurrent,
-    decisionIndex,
-    v4Entries,
-    legacyV3Entries,
-    legacyArray,
-    legacySingle,
-    legacyPreservedRef,
-    legacyPropRes
-  ] = await Promise.all([
-    liveEvidenceFingerprint
-      ? activeKvs.get(buildDecisionKey(issueKey, liveEvidenceFingerprint))
-      : Promise.resolve(null),
-    activeKvs.get(`decision-index:${issueKey}`),
-    queryKvsByPrefix(`decision:${issueKey}:`),
-    queryKvsByPrefix(`approval-entry:${issueKey}:`),
-    activeKvs.get(`approvalHistory:${issueKey}`),
-    activeKvs.get(`approval:${issueKey}`),
-    activeKvs.get(`legacy-approval-ref:${issueKey}`),
+  let directCurrent = null;
+  let directLatest = null;
+  let decisionIndex = null;
+  let legacyArray = null;
+  let legacySingle = null;
+  let legacyPreservedRef = null;
+  let v4Entries = [];
+  let legacyV3Entries = [];
+  let decisionReadError = null;
+  let prefixQueryFailed = false;
+
+  const [directReadsRes, prefixReadsRes, legacyPropRes] = await Promise.all([
+    Promise.all([
+      liveEvidenceFingerprint
+        ? activeKvs.get(buildDecisionKey(issueKey, liveEvidenceFingerprint))
+        : Promise.resolve(null),
+      activeKvs.get(buildLatestDecisionKey(issueKey)),
+      activeKvs.get(`decision-index:${issueKey}`),
+      activeKvs.get(`approvalHistory:${issueKey}`),
+      activeKvs.get(`approval:${issueKey}`),
+      activeKvs.get(`legacy-approval-ref:${issueKey}`)
+    ])
+      .then((values) => ({ ok: true, values }))
+      .catch((err) => ({ ok: false, error: err?.message || 'KVS direct read failed' })),
+    Promise.all([
+      queryKvsByPrefix(`decision:${issueKey}:`),
+      queryKvsByPrefix(`approval-entry:${issueKey}:`)
+    ])
+      .then((values) => ({ ok: true, values }))
+      .catch((err) => ({ ok: false, error: err?.message || 'KVS prefix query failed' })),
     readJiraIssuePropertyWithStatus(issueKey, ISSUE_PROP_APPROVAL)
   ]);
 
+  if (!directReadsRes.ok) {
+    decisionReadError = `Could not verify stored decision in Forge KVS (${directReadsRes.error}).`;
+  } else {
+    [directCurrent, directLatest, decisionIndex, legacyArray, legacySingle, legacyPreservedRef] =
+      directReadsRes.values;
+  }
+
+  if (!prefixReadsRes.ok) {
+    prefixQueryFailed = true;
+    if (!decisionReadError) {
+      decisionReadError = `Forge KVS decision query temporarily unavailable (${prefixReadsRes.error}).`;
+    }
+  } else {
+    [v4Entries, legacyV3Entries] = prefixReadsRes.values;
+  }
+
   // Strongly consistent direct reads for any indexed fingerprints missing from an eventually consistent query()
-  const queriedKeys = new Set(v4Entries.map((item) => item.key));
-  const indexedFps = Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : [];
-  const missingIndexedKeys = indexedFps
-    .map((fp) => buildDecisionKey(issueKey, fp))
-    .filter((k) => !queriedKeys.has(k) && k !== (liveEvidenceFingerprint ? buildDecisionKey(issueKey, liveEvidenceFingerprint) : ''));
-  const directIndexedRecords = missingIndexedKeys.length > 0
-    ? await Promise.all(missingIndexedKeys.map((k) => activeKvs.get(k)))
-    : [];
+  let directIndexedRecords = [];
+  if (directReadsRes.ok) {
+    const queriedKeys = new Set(v4Entries.map((item) => item.key));
+    const indexedFps = Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : [];
+    const skipKeys = new Set([
+      liveEvidenceFingerprint ? buildDecisionKey(issueKey, liveEvidenceFingerprint) : '',
+      directLatest?.approvedMemoFingerprint ? buildDecisionKey(issueKey, directLatest.approvedMemoFingerprint) : ''
+    ]);
+    const missingIndexedKeys = indexedFps
+      .map((fp) => buildDecisionKey(issueKey, fp))
+      .filter((k) => !queriedKeys.has(k) && !skipKeys.has(k));
+    if (missingIndexedKeys.length > 0) {
+      try {
+        directIndexedRecords = await Promise.all(missingIndexedKeys.map((k) => activeKvs.get(k)));
+      } catch (err) {
+        if (!decisionReadError) {
+          decisionReadError = `Could not read indexed decision record (${err?.message || 'KVS error'}).`;
+        }
+      }
+    }
+  }
 
   const byId = new Map();
   const addRecord = (raw, defaultTrust) => {
@@ -670,6 +762,9 @@ export async function loadIssueDecisions(issueKey, { liveEvidenceFingerprint = n
       addRecord(rec, 'VERIFIED_ATOMIC_KVS');
     }
   }
+  if (directLatest && directLatest.decision) {
+    addRecord(directLatest, 'VERIFIED_ATOMIC_KVS');
+  }
   if (directCurrent && directCurrent.decision) {
     addRecord(directCurrent, 'VERIFIED_ATOMIC_KVS');
   }
@@ -691,7 +786,14 @@ export async function loadIssueDecisions(issueKey, { liveEvidenceFingerprint = n
           ) || null
       : null);
 
-  const latestDecision = currentDecision || (decisions.length > 0 ? decisions[decisions.length - 1] : null);
+  const latestDecision =
+    currentDecision ||
+    (directLatest && directLatest.decision ? decisions.find((d) => d.entryId === directLatest.entryId) || directLatest : null) ||
+    (decisions.length > 0 ? decisions[decisions.length - 1] : null);
+
+  // If direct reads failed OR prefix query failed while no direct decision was found, mark UNAVAILABLE!
+  const decisionReadStatus =
+    !directReadsRes.ok || (prefixQueryFailed && !latestDecision) ? 'UNAVAILABLE' : 'OK';
 
   // Read-only legacy Jira issue-property reference (NEVER conflates 503 error with not-found,
   // and ALWAYS surfaces legacyPropertyReadError even when legacyPreservedRef also exists!)
@@ -718,7 +820,9 @@ export async function loadIssueDecisions(issueKey, { liveEvidenceFingerprint = n
     latestDecision,
     decisions,
     legacyUnverifiedApproval,
-    legacyPropertyReadError
+    legacyPropertyReadError,
+    decisionReadStatus,
+    decisionReadError: decisionReadStatus === 'UNAVAILABLE' ? decisionReadError : null
   };
 }
 
@@ -771,95 +875,146 @@ export async function anonymizeApproverAccountInIssueDecisions(
     return { changed: true, value: next };
   };
 
-  // 1. Collect all candidate atomic keys via BOTH prefix query AND strongly consistent direct index
-  const [v4Items, v3Items, decisionIndex, memoMeta] = await Promise.all([
-    queryKvsByPrefix(`decision:${issueKey}:`),
-    queryKvsByPrefix(`approval-entry:${issueKey}:`),
-    activeKvs.get(`decision-index:${issueKey}`),
-    activeKvs.get(`memo-meta:${issueKey}`)
-  ]);
+  try {
+    // 1. Check strongly-consistent direct keys FIRST (`latest-decision:`, `decision-index:`, `memo-meta:`)
+    //    AND prefix scans (`decision:`, `approval-entry:`). Any KVS error aborts fail-explicitly!
+    const [latestDecision, decisionIndex, memoMeta, v4Items, v3Items] = await Promise.all([
+      activeKvs.get(buildLatestDecisionKey(issueKey)),
+      activeKvs.get(`decision-index:${issueKey}`),
+      activeKvs.get(`memo-meta:${issueKey}`),
+      queryKvsByPrefix(`decision:${issueKey}:`),
+      queryKvsByPrefix(`approval-entry:${issueKey}:`)
+    ]);
 
-  const seenKeys = new Set();
-  for (const item of [...v4Items, ...v3Items]) {
-    seenKeys.add(item.key);
-    const res = sanitizeRecord(item.value);
-    if (res.changed) {
-      await activeKvs.set(item.key, res.value);
-      updatedCount += 1;
-    }
-  }
+    const seenKeys = new Set();
+    const countedFingerprints = new Set();
 
-  // Strongly consistent direct check of indexed & known fingerprints (beats kvs.query() lag!)
-  const directFps = new Set([
-    ...(Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : []),
-    ...(Array.isArray(knownFingerprints) ? knownFingerprints : []),
-    ...(memoMeta?.evidenceFingerprint ? [memoMeta.evidenceFingerprint] : [])
-  ]);
-  for (const fp of directFps) {
-    const k = buildDecisionKey(issueKey, fp);
-    if (seenKeys.has(k)) continue;
-    directKeysChecked += 1;
-    const directVal = await activeKvs.get(k);
-    const res = sanitizeRecord(directVal);
-    if (res.changed) {
-      await activeKvs.set(k, res.value);
-      updatedCount += 1;
-    }
-  }
-
-  // 2. Legacy KVS decision keys (`approval:<issueKey>`, `approvalHistory:<issueKey>`)
-  const legacySingle = await activeKvs.get(`approval:${issueKey}`);
-  const singleRes = sanitizeRecord(legacySingle);
-  if (singleRes.changed) {
-    await activeKvs.set(`approval:${issueKey}`, singleRes.value);
-    updatedCount += 1;
-  }
-
-  const legacyArr = await activeKvs.get(`approvalHistory:${issueKey}`);
-  if (Array.isArray(legacyArr)) {
-    let arrChanged = false;
-    const nextArr = legacyArr.map((entry) => {
-      const r = sanitizeRecord(entry);
-      if (r.changed) {
-        arrChanged = true;
+    // Anonymize strongly-consistent latest-decision pointer if it matches
+    if (latestDecision) {
+      directKeysChecked += 1;
+      const latestRes = sanitizeRecord(latestDecision);
+      if (latestRes.changed) {
+        await activeKvs.set(buildLatestDecisionKey(issueKey), latestRes.value);
+        if (latestDecision.approvedMemoFingerprint) {
+          countedFingerprints.add(latestDecision.approvedMemoFingerprint);
+        }
         updatedCount += 1;
       }
-      return r.value;
-    });
-    if (arrChanged) {
-      await activeKvs.set(`approvalHistory:${issueKey}`, nextArr);
     }
-  }
 
-  // 3. Purge pre-v3 legacy cached `memo:<issueKey>` (old full-text quotes/interviewer names)
-  if (purgeLegacyMemo) {
-    const legacyMemo = await activeKvs.get(`memo:${issueKey}`);
-    if (legacyMemo) {
-      if (typeof activeKvs.delete === 'function') {
-        await activeKvs.delete(`memo:${issueKey}`);
-      } else {
-        await activeKvs.set(`memo:${issueKey}`, null);
+    for (const item of [...v4Items, ...v3Items]) {
+      seenKeys.add(item.key);
+      const res = sanitizeRecord(item.value);
+      if (res.changed) {
+        await activeKvs.set(item.key, res.value);
+        const fp = item.value?.approvedMemoFingerprint;
+        if (!fp || !countedFingerprints.has(fp)) {
+          if (fp) countedFingerprints.add(fp);
+          updatedCount += 1;
+        }
       }
-      legacyMemoPurged = true;
     }
-  }
 
-  return {
-    ok: true,
-    issueKey,
-    targetAccountId: target || null,
-    anonymizedRecordCount: updatedCount,
-    legacyMemoPurged,
-    directKeysChecked,
-    matchedAnyRecord: updatedCount > 0 || legacyMemoPurged,
-    consistencyNote:
-      'Direct keys checked with strong consistency; prefix-scanned legacy records may take a moment to reflect very recent writes.'
-  };
+    // Strongly consistent direct check of latest, indexed, and known fingerprints (beats kvs.query() lag!)
+    const directFps = new Set([
+      ...(latestDecision?.approvedMemoFingerprint ? [latestDecision.approvedMemoFingerprint] : []),
+      ...(Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : []),
+      ...(Array.isArray(knownFingerprints) ? knownFingerprints : []),
+      ...(memoMeta?.evidenceFingerprint ? [memoMeta.evidenceFingerprint] : [])
+    ]);
+    for (const fp of directFps) {
+      const k = buildDecisionKey(issueKey, fp);
+      if (seenKeys.has(k)) continue;
+      directKeysChecked += 1;
+      const directVal = await activeKvs.get(k);
+      const res = sanitizeRecord(directVal);
+      if (res.changed) {
+        await activeKvs.set(k, res.value);
+        if (!countedFingerprints.has(fp)) {
+          countedFingerprints.add(fp);
+          updatedCount += 1;
+        }
+      }
+    }
+
+    // 2. Legacy KVS decision keys (`approval:<issueKey>`, `approvalHistory:<issueKey>`)
+    const legacySingle = await activeKvs.get(`approval:${issueKey}`);
+    const singleRes = sanitizeRecord(legacySingle);
+    if (singleRes.changed) {
+      await activeKvs.set(`approval:${issueKey}`, singleRes.value);
+      updatedCount += 1;
+    }
+
+    const legacyArr = await activeKvs.get(`approvalHistory:${issueKey}`);
+    if (Array.isArray(legacyArr)) {
+      let arrChanged = false;
+      const nextArr = legacyArr.map((entry) => {
+        const r = sanitizeRecord(entry);
+        if (r.changed) {
+          arrChanged = true;
+          updatedCount += 1;
+        }
+        return r.value;
+      });
+      if (arrChanged) {
+        await activeKvs.set(`approvalHistory:${issueKey}`, nextArr);
+      }
+    }
+
+    // 3. Purge pre-v3 legacy cached `memo:<issueKey>` (old full-text quotes/interviewer names)
+    if (purgeLegacyMemo) {
+      const legacyMemo = await activeKvs.get(`memo:${issueKey}`);
+      if (legacyMemo) {
+        if (typeof activeKvs.delete === 'function') {
+          await activeKvs.delete(`memo:${issueKey}`);
+        } else {
+          await activeKvs.set(`memo:${issueKey}`, null);
+        }
+        legacyMemoPurged = true;
+      }
+    }
+
+    const matchedAnyRecord = updatedCount > 0 || legacyMemoPurged;
+    return {
+      ok: true,
+      issueKey,
+      targetAccountId: target || null,
+      anonymizedRecordCount: updatedCount,
+      legacyMemoPurged,
+      directKeysChecked,
+      matchedAnyRecord,
+      verificationStatus: matchedAnyRecord ? 'CLEANED' : 'NO_MATCH_RECHECK_IF_RECENT',
+      consistencyNote: matchedAnyRecord
+        ? 'Verified and updated matching direct and scanned KVS records.'
+        : 'No matching records found on direct keys; because KVS prefix indexes can lag briefly after writes, re-verify later if a decision was just recorded.'
+    };
+  } catch (err) {
+    // FAIL-EXPLICIT: NEVER report 0 records / success when KVS read or write fails!
+    return {
+      ok: false,
+      issueKey,
+      targetAccountId: target || null,
+      verificationStatus: 'FAILED_UNAVAILABLE',
+      error: `Privacy cleanup could not be verified due to storage error (${err?.message || 'unknown error'}). Re-run after service recovers.`
+    };
+  }
 }
 
+/**
+ * Persist ONLY operational subtask identifiers to KVS (`subtasks:<issueKey>`).
+ * Competency names, custom titles, interviewer roles, and summaries are NEVER persisted here;
+ * they are hydrated live from the caller's authorized kit and live Jira issue state.
+ */
 export async function saveSubtaskAssignments(issueKey, records) {
-  await activeKvs.set(`subtasks:${issueKey}`, records);
-  return records;
+  const minimal = (Array.isArray(records) ? records : []).map((r) => ({
+    competencyId: String(r?.competencyId || ''),
+    issueKey: String(r?.issueKey || ''),
+    mode: r?.mode === 'linked-task' ? 'linked-task' : 'subtask',
+    linkedOk: r?.linkedOk !== false,
+    createdAt: r?.createdAt || new Date().toISOString()
+  }));
+  await activeKvs.set(`subtasks:${issueKey}`, minimal);
+  return minimal;
 }
 
 export async function loadSubtaskAssignments(issueKey) {

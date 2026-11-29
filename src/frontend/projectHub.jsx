@@ -59,6 +59,9 @@ function approvalAppearance(candidate) {
   if (candidate.sourceAccessRestricted) {
     return { label: 'Source JD Access Restricted', appearance: 'default' };
   }
+  if (candidate.decisionReadStatus === 'UNAVAILABLE') {
+    return { label: 'Decision Status Unavailable', appearance: 'removed' };
+  }
   if (candidate.approvalDecision) {
     if (!candidate.approvalIsCurrent) {
       return {
@@ -172,12 +175,18 @@ const ProjectHubApp = () => {
       });
       setShowPrivacyModal(false);
       if (!res?.ok) {
-        setErrorMsg(res?.error || 'Could not complete project privacy cleanup.');
+        setErrorMsg(res?.error || 'Could not verify project privacy cleanup.');
       } else {
         setPrivacyAccountId('');
-        setNotice(
-          `Project privacy cleanup scanned ${res.scannedIssueCount} issue(s) in ${res.projectKey}: anonymized ${res.totalAnonymizedRecords} decision record(s), purged ${res.totalLegacyMemosPurged} legacy memo(s).`
-        );
+        if (res.verificationStatus === 'NO_MATCH_RECHECK_IF_RECENT') {
+          setNotice(
+            `Scanned ${res.scannedIssueCount} issue(s) in ${res.projectKey}: no direct matches found. ${res.consistencyNote}`
+          );
+        } else {
+          setNotice(
+            `Project privacy cleanup scanned ${res.scannedIssueCount} issue(s) in ${res.projectKey}: anonymized ${res.totalAnonymizedRecords} decision record(s), purged ${res.totalLegacyMemosPurged} legacy memo(s).`
+          );
+        }
         await loadHub();
       }
     } catch (err) {
@@ -343,11 +352,6 @@ const ProjectHubApp = () => {
           content: (
             <Stack space="space.050">
               <Lozenge appearance={decisionBadge.appearance}>{decisionBadge.label}</Lozenge>
-              {c.approvalHistoryCount > 0 ? (
-                <Text size="small">
-                  Audit entries: {c.approvalHistoryCount}
-                </Text>
-              ) : null}
               <Button appearance="subtle" spacing="compact" onClick={() => openIssue(c.key)}>
                 Open Issue Panel
               </Button>

@@ -41,11 +41,7 @@ export function buildInterviewKitConfluenceHtml({ kit, issueKey = '', candidateN
     ? `Confluence Page "${escapeXml(kit.source.title)}" (ID ${escapeXml(kit.source.ref)})`
     : `Jira Issue ${escapeXml(kit?.source?.ref || safeIssue)}`;
 
-  const highlightsHtml = Array.isArray(kit?.roleHighlights) && kit.roleHighlights.length > 0
-    ? `<h2>Role Highlights Extracted From JD</h2><ul>${kit.roleHighlights
-        .map((h) => `<li>${escapeXml(h)}</li>`)
-        .join('')}</ul>`
-    : '';
+  const highlightsHtml = '';
 
   const competenciesHtml = (kit?.competencies || [])
     .map((comp) => {
@@ -141,17 +137,17 @@ export function buildDecisionBriefConfluenceHtml({
     bannerHtml = [
       '<ac:structured-macro ac:name="tip"><ac:rich-text-body>',
       `<p><strong>HUMAN DECISION RECORDED (CURRENT AT PUBLISH TIME): ${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong></p>`,
-      `<p><strong>Audit Entry:</strong> #${escapeXml(approval.sequence || 1)} (${escapeXml(approval.entryId || 'recorded')}) | <strong>Approved At (UTC):</strong> ${escapeXml(approval.approvedAt)}</p>`,
+      `<p><strong>Decision ID:</strong> ${escapeXml(approval.entryId || 'recorded')} | <strong>Approved At (UTC):</strong> ${escapeXml(approval.approvedAt)}</p>`,
       `<p><strong>Evidence Version Fingerprint:</strong> <code>${escapeXml(String(approval.approvedMemoFingerprint || '').slice(0, 16))}</code></p>`,
       `<p><strong>Evidence-Based Human Rationale:</strong> ${escapeXml(sanitizeConfluenceText(approval.rationale))}</p>`,
-      `<p><em>Point-in-time snapshot: verify current live approval status directly in Jira (<a href="/browse/${safeIssue}">${safeIssue}</a>). Approver identity is preserved inside restricted Forge KVS audit logs and omitted here to minimize Confluence PII replication.</em></p>`,
+      `<p><em>Point-in-time snapshot: verify current live approval status directly in Jira (<a href="/browse/${safeIssue}">${safeIssue}</a>). Approver identity is omitted here to minimize Confluence PII replication.</em></p>`,
       '</ac:rich-text-body></ac:structured-macro>'
     ].join('');
   } else if (approval && !approvalIsCurrent) {
     bannerHtml = [
       '<ac:structured-macro ac:name="warning"><ac:rich-text-body>',
       '<p><strong>RE-REVIEW REQUIRED — EVIDENCE CHANGED SINCE PRIOR HUMAN DECISION</strong></p>',
-      `<p>A prior decision (<strong>${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong> at ${escapeXml(approval.approvedAt)}) is preserved in the audit trail below, but candidate feedback or memo evidence changed afterward. Record a fresh human decision in Jira (<a href="/browse/${safeIssue}">${safeIssue}</a>) before proceeding.</p>`,
+      `<p>The latest prior decision (<strong>${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong> at ${escapeXml(approval.approvedAt)}) was recorded on older JD criteria or feedback. Record a fresh human decision in Jira (<a href="/browse/${safeIssue}">${safeIssue}</a>) before proceeding.</p>`,
       '</ac:rich-text-body></ac:structured-macro>'
     ].join('');
   } else {
@@ -220,15 +216,12 @@ export function buildDecisionBriefConfluenceHtml({
         .join('')}</ul>`
     : '';
 
-  const auditHistoryHtml = Array.isArray(approvalHistory) && approvalHistory.length > 0
+  const latestDecisionHtml = approval
     ? [
-        '<h2>Immutable Human Decision Audit Trail</h2>',
-        `<table><thead><tr><th>#</th><th>Decision</th><th>Evidence Fingerprint</th><th>Timestamp (UTC)</th><th>Flags Acknowledged</th><th>Rationale</th></tr></thead><tbody>${approvalHistory
-          .map(
-            (entry, idx) =>
-              `<tr><td>${escapeXml(entry.sequence || idx + 1)}</td><td><strong>${escapeXml(String(entry.decision || '').replace(/_/g, ' '))}</strong></td><td><code>${escapeXml(String(entry.approvedMemoFingerprint || 'legacy').slice(0, 12))}</code></td><td>${escapeXml(entry.approvedAt || '')}</td><td>${entry.flagsExplicitlyAcknowledged ? 'Yes (Reviewed)' : 'N/A'}</td><td>${escapeXml(sanitizeConfluenceText(entry.rationale || ''))}</td></tr>`
-          )
-          .join('')}</tbody></table>`
+        '<h2>Latest Recorded Human Decision</h2>',
+        `<table><thead><tr><th>Decision</th><th>Evidence Fingerprint</th><th>Timestamp (UTC)</th><th>Flags Acknowledged</th><th>Rationale</th></tr></thead><tbody>` +
+          `<tr><td><strong>${escapeXml(String(approval.decision || '').replace(/_/g, ' '))}</strong></td><td><code>${escapeXml(String(approval.approvedMemoFingerprint || 'legacy').slice(0, 12))}</code></td><td>${escapeXml(approval.approvedAt || '')}</td><td>${approval.flagsExplicitlyAcknowledged ? 'Yes (Reviewed)' : 'N/A'}</td><td>${escapeXml(sanitizeConfluenceText(approval.rationale || ''))}</td></tr>` +
+          `</tbody></table>`
       ].join('\n')
     : '';
 
@@ -252,7 +245,7 @@ export function buildDecisionBriefConfluenceHtml({
     '<h2>Flagged Vague Judgements Without Observable Evidence</h2>',
     vagueHtml,
     followUpsHtml,
-    auditHistoryHtml,
+    latestDecisionHtml,
     '<hr/>',
     `<p><em>Published by Interview Loop Kit inside Atlassian Forge (${escapeXml(new Date().toISOString())}). App Reference: ${ownershipMarker}. Human hiring manager accountability applies to all decisions.</em></p>`
   ].join('\n');
@@ -263,22 +256,28 @@ export function buildDecisionBriefConfluenceHtml({
  */
 export function buildSubtaskDescription({ kit, competency, parentIssueKey, candidateName = '', isFallbackLinkedTask = false }) {
   const isConfluenceSourced = kit?.source?.type === 'confluence-page';
-  const isCustomConfluenceComp = isConfluenceSourced && Boolean(competency?.isCustom);
+  const isProtectedCustomComp = Boolean(competency?.isCustom) && (isConfluenceSourced || isFallbackLinkedTask);
   const compOrder = competency?.order || 1;
 
   // Strict source-visibility preservation:
-  // When a kit comes from Confluence, NEVER copy user-authored Custom Competency names,
-  // descriptions, owners, lookFor criteria, or JD excerpts into Jira sub-tasks or fallback Tasks.
-  // Keep only standardized competency prompts/rubrics and a link to the access-controlled Confluence page.
-  if (isCustomConfluenceComp) {
+  // For Confluence-sourced kits and fallback linked Tasks (which may not inherit parent restrictions),
+  // NEVER copy user-authored Custom Competency names, owners, descriptions, lookFor criteria, or JD excerpts
+  // into Jira tasks. Emit only standardized generic prompts/rubrics and an access-controlled source reference.
+  if (isProtectedCustomComp) {
+    const sourceRefLine = isConfluenceSourced
+      ? `Source Job Description Reference: Confluence Page ID ${kit.source.ref} (open this Page ID in Confluence with authorized access for the custom competency name, owner, and evaluation criteria)`
+      : `Source Job Description Reference: Jira Issue ${parentIssueKey} (open the parent issue with authorized access for the custom competency criteria)`;
+    const q1Ref = isConfluenceSourced
+      ? `Confluence Page ID ${kit.source.ref}`
+      : `parent Jira issue ${parentIssueKey}`;
     return [
       `[INTERVIEWER ASSIGNMENT — Custom Competency #${compOrder}]`,
       `Parent Candidate Issue: ${parentIssueKey}`,
       `Suggested Interviewer Role: Assigned Interviewer`,
-      `Source Job Description: Confluence Page ID ${kit.source.ref} (open in Confluence with authorized access for the custom competency name, owner, and evaluation criteria)`,
+      sourceRefLine,
       '',
       '1. STAR Behavioural Questions to Ask:',
-      `Q1: Ask the candidate for a concrete past example aligned to Custom Competency #${compOrder} defined in Confluence Page ID ${kit.source.ref}. What actions did they take and what was the measurable outcome?`,
+      `Q1: Ask the candidate for a concrete past example aligned to Custom Competency #${compOrder} defined in ${q1Ref}. What actions did they take and what was the measurable outcome?`,
       '  - Follow-up: What standard or checklist guided their decision?',
       '  - Follow-up: What obstacle occurred mid-way and how did they resolve it?',
       '  - Look for: Verifiable past behaviour, clear personal ownership, and measurable outcome.',
@@ -302,7 +301,7 @@ export function buildSubtaskDescription({ kit, competency, parentIssueKey, candi
   }
 
   const sourceLine = isConfluenceSourced
-    ? `Source Job Description: Confluence Page ID ${kit.source.ref} (open in Confluence with authorized access for role-specific context)`
+    ? `Source Job Description Reference: Confluence Page ID ${kit.source.ref} (open this Page ID in Confluence with authorized access for role-specific context)`
     : null;
   const lines = [
     `[INTERVIEWER ASSIGNMENT — ${competency.name}]`,

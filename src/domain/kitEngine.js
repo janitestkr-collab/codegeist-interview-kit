@@ -3,13 +3,35 @@
  * into a structured, competency-anchored interview kit with:
  * - 12-competency catalog spanning clinics, childcare, and general Business Teams
  *   (Sales, Marketing, HR/People Ops, Finance/Compliance, Support/SLA, Stakeholder/Project)
- * - Dynamic JD parsing: role highlights, detected tools/systems, schedule signals,
- *   and JD-anchored roleSpecificProbe per competency
+ * - Dynamic JD parsing: detected tools/systems, schedule signals, structured keyword-based
+ *   roleSpecificProbe per competency (zero raw JD excerpts or email addresses stored)
  * - Confluence Custom Competencies section parsing (HTML tables, HTML lists, Markdown lists)
  * - 1-4 behavioural scoring rubric and protected-characteristic "Do Not Ask" guardrails
  *
  * Runs 100% locally inside Atlassian Forge with zero external network egress.
  */
+
+import crypto from 'node:crypto';
+
+const EMAIL_ADDRESS_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+
+/**
+ * Strip/redact any email address (real or fictional) so emails are NEVER stored in KVS.
+ */
+export function redactEmailAddresses(text) {
+  return String(text ?? '').replace(EMAIL_ADDRESS_RE, '[email-omitted]');
+}
+
+/**
+ * Compute a deterministic SHA-256 content hash of a JD's normalized text so any edit
+ * to the live Confluence JD page or Jira description invalidates stale approvals.
+ */
+export function computeSourceContentHash(jdText) {
+  const normalized = stripMarkupToText(String(jdText || ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+  return crypto.createHash('sha256').update(normalized).digest('hex');
+}
 
 export const DO_NOT_ASK_GUARDRAILS = [
   {
@@ -611,7 +633,7 @@ export function extractDetectedTools(jdText) {
  * Extract shift / schedule signals from JD text if present.
  */
 export function extractScheduleSignal(jdText) {
-  const clean = stripMarkupToText(jdText || '');
+  const clean = redactEmailAddresses(stripMarkupToText(jdText || ''));
   const timeRange = clean.match(/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)\s*[-–to]+\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+weekdays|\s+mon[^\.,;\n]*)?)/i);
   if (timeRange) return timeRange[1].trim();
   const shiftPhrase = clean.match(/\b((?:weekdays|weekends|opening-shift|on-call|hybrid|remote|24\/7)[^\.,;\n]{0,40})/i);
@@ -619,8 +641,8 @@ export function extractScheduleSignal(jdText) {
 }
 
 /**
- * Extract top concise responsibility highlights from JD text so the kit is visibly anchored
- * to the actual Confluence page or Jira description.
+ * Extract top concise responsibility highlights in memory (never copies email lines and
+ * never persisted verbatim into KVS).
  */
 export function extractRoleHighlights(jdText, maxHighlights = 5) {
   const clean = stripMarkupToText(jdText);
@@ -628,13 +650,15 @@ export function extractRoleHighlights(jdText, maxHighlights = 5) {
     .split(/\r?\n/)
     .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
     .filter((l) => l.length >= 22 && l.length <= 220)
-    .filter((l) => !/^custom\s+competencies\b/i.test(l));
+    .filter((l) => !/^custom\s+competencies\b/i.test(l))
+    .filter((l) => !EMAIL_ADDRESS_RE.test(l));
+  EMAIL_ADDRESS_RE.lastIndex = 0;
 
   const prioritized = lines.filter((l) =>
     /(manage|maintain|support|coordinat|communicat|ensure|document|lead|handle|monitor|supervis|assist|check|prepare|follow|triage|schedule|sanitiz|adapt|own|drive|build|run|negotiate|reconcil|audit|launch|deliver|advise|partner)/i.test(l)
   );
   const chosen = (prioritized.length >= 2 ? prioritized : lines).slice(0, maxHighlights);
-  return chosen;
+  return chosen.map((l) => redactEmailAddresses(l));
 }
 
 function slugifyId(name) {
@@ -701,10 +725,15 @@ export function parseCustomCompetencies(jdText) {
 
   const addParsed = (entry) => {
     if (!entry || !entry.name) return;
-    const key = entry.name.toLowerCase();
-    if (seenNames.has(key)) return;
+    const sanitized = {
+      name: redactEmailAddresses(entry.name).trim(),
+      interviewerRole: redactEmailAddresses(entry.interviewerRole || 'Hiring Manager').trim(),
+      description: redactEmailAddresses(entry.description || '').trim()
+    };
+    const key = sanitized.name.toLowerCase();
+    if (!key || seenNames.has(key)) return;
     seenNames.add(key);
-    results.push(entry);
+    results.push(sanitized);
   };
 
   // 1. Confluence HTML storage format: <h2|h3|h4>Custom Competencies</h...> followed by <table> or <ul>/<ol>
@@ -810,44 +839,29 @@ function materializeCustomCompetency(custom, index, roleTitle, probe) {
 }
 
 /**
- * Pick the most relevant JD highlight sentence and tools to build a role-specific probe
- * for a given competency.
+ * Build a structured, non-verbatim JD-anchored probe for a competency using detected tools,
+ * matched JD keywords, and role focus — NEVER copying verbatim raw JD prose or emails into KVS.
  */
-function buildRoleSpecificProbe({ comp, highlights, detectedTools, index, usedHighlights }) {
-  const keywords = comp.matchedKeywords || comp.keywords || [];
-  let chosenHighlight = null;
-
-  if (highlights.length > 0) {
-    // Prefer an unused JD highlight mentioning one of this competency's matched keywords
-    const unused = highlights.filter((h) => !usedHighlights?.has(h));
-    const pool = unused.length > 0 ? unused : highlights;
-
-    chosenHighlight = pool.find((h) => {
-      const hLower = h.toLowerCase();
-      return keywords.some((kw) => kw.length >= 3 && hLower.includes(kw.toLowerCase()));
-    }) || pool[0] || highlights[index % highlights.length];
-
-    if (chosenHighlight && usedHighlights) {
-      usedHighlights.add(chosenHighlight);
-    }
-  }
-
+function buildRoleSpecificProbe({ comp, detectedTools, index, roleTitle = '' }) {
+  const keywords = (comp.matchedKeywords || [])
+    .filter((kw) => kw && kw !== 'custom-jd-competency')
+    .slice(0, 3);
   const toolNote = detectedTools.length > 0
     ? ` (JD tools/standards: ${detectedTools.slice(0, 3).join(', ')})`
     : '';
+  const focusLabel = comp.name || `Competency #${index + 1}`;
+  const safeRole = redactEmailAddresses(roleTitle || 'this role');
 
-  if (chosenHighlight) {
-    const snippet = chosenHighlight.length > 140
-      ? `${chosenHighlight.slice(0, 137)}...`
-      : chosenHighlight;
-    return `JD-Anchored Probe: This JD calls out "${snippet}"${toolNote}. Ask for a specific past example showing how they handled this exact responsibility end-to-end.`;
+  if (comp.isCustom) {
+    return `JD-Anchored Probe: Ask for a specific past example demonstrating "${focusLabel}" in ${safeRole}${toolNote}, focusing on verifiable actions and outcomes.`;
   }
-
+  if (keywords.length > 0) {
+    return `JD-Anchored Probe: Focus on JD signals (${keywords.join(', ')}) for ${focusLabel}${toolNote}—ask for a concrete end-to-end past example.`;
+  }
   if (detectedTools.length > 0) {
-    return `JD-Anchored Probe: Ask for a concrete hands-on workflow example using ${detectedTools.slice(0, 3).join(', ')} tied directly to ${comp.name}.`;
+    return `JD-Anchored Probe: Ask for a concrete hands-on workflow example using ${detectedTools.slice(0, 3).join(', ')} tied directly to ${focusLabel}.`;
   }
-
-  return `JD-Anchored Probe: Ask the candidate to tie their example directly to day-one responsibilities for ${comp.name}.`;
+  return `JD-Anchored Probe: Ask the candidate to tie a verifiable past example directly to day-one responsibilities for ${focusLabel} in ${safeRole}.`;
 }
 
 /**
@@ -862,14 +876,14 @@ export function generateInterviewKit({
   issueKey = ''
 }) {
   const rawJd = jdText || '';
-  const cleanText = stripMarkupToText(rawJd);
-  const resolvedRoleTitle = (roleTitle || sourceTitle || 'Hiring Role').trim();
-  const combined = `${resolvedRoleTitle} ${sourceTitle || ''} ${cleanText}`.toLowerCase();
+  const cleanText = redactEmailAddresses(stripMarkupToText(rawJd));
+  const resolvedRoleTitle = redactEmailAddresses((roleTitle || sourceTitle || 'Hiring Role').trim());
+  const combined = `${resolvedRoleTitle} ${redactEmailAddresses(sourceTitle || '')} ${cleanText}`.toLowerCase();
   const setting = detectWorkplaceSetting(combined);
-  const highlights = extractRoleHighlights(cleanText, 5);
   const detectedTools = extractDetectedTools(cleanText);
   const scheduleSignal = extractScheduleSignal(cleanText);
   const customParsed = parseCustomCompetencies(rawJd);
+  const sourceContentHash = computeSourceContentHash(rawJd);
 
   const isCareSetting =
     setting === 'Small Clinic & Healthcare Operations' ||
@@ -890,17 +904,15 @@ export function generateInterviewKit({
 
   const competencies = [];
   const usedNames = new Set();
-  const usedHighlights = new Set();
 
   // 1. Prioritize Confluence/JD Custom Competencies first (up to 4)
   for (const custom of customParsed) {
     if (competencies.length >= 4) break;
     const probe = buildRoleSpecificProbe({
-      comp: { name: custom.name, matchedKeywords: custom.name.toLowerCase().split(/\s+/) },
-      highlights,
+      comp: { name: custom.name, isCustom: true, matchedKeywords: custom.name.toLowerCase().split(/\s+/) },
       detectedTools,
       index: competencies.length,
-      usedHighlights
+      roleTitle: resolvedRoleTitle
     });
     competencies.push(materializeCustomCompetency(custom, competencies.length, resolvedRoleTitle, probe));
     usedNames.add(custom.name.toLowerCase());
@@ -918,10 +930,9 @@ export function generateInterviewKit({
 
     const probe = buildRoleSpecificProbe({
       comp: { ...comp, matchedKeywords },
-      highlights,
       detectedTools,
       index: competencies.length,
-      usedHighlights
+      roleTitle: resolvedRoleTitle
     });
 
     competencies.push({
@@ -955,7 +966,7 @@ export function generateInterviewKit({
   });
 
   return {
-    kitVersion: '2.1.0',
+    kitVersion: '2.2.0',
     catalogSize: COMPETENCY_CATALOG.length,
     customCompetencyCount: customParsed.length,
     generatedAt: new Date().toISOString(),
@@ -967,9 +978,9 @@ export function generateInterviewKit({
     source: {
       type: sourceType,
       ref: sourceRef || issueKey || 'manual',
-      title: sourceType === 'jira-description' ? (issueKey || 'Jira Issue') : (sourceTitle || resolvedRoleTitle)
+      title: sourceType === 'jira-description' ? (issueKey || 'Jira Issue') : redactEmailAddresses(sourceTitle || resolvedRoleTitle),
+      contentHash: sourceContentHash
     },
-    roleHighlights: highlights,
     scoringScale: {
       1: '1 - Below Bar (Concern / No Evidence)',
       2: '2 - Developing (Partial / Needs Heavy Coaching)',
@@ -978,6 +989,6 @@ export function generateInterviewKit({
     },
     competencies,
     doNotAsk: tailoredDoNotAsk,
-    dataResidency: 'Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written). Zero direct external egress.'
+    dataResidency: 'Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written, zero emails or raw JD excerpts stored). Zero direct external egress.'
   };
 }

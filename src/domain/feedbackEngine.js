@@ -53,16 +53,19 @@ export function isRestrictedJiraComment(comment) {
 }
 
 /**
- * Compute a deterministic, content-based SHA-256 fingerprint over the meaningful interview
- * kit content (excluding volatile generation timestamps!) and all unrestricted, non-app
- * candidate feedback comments. Rebuilding a kit from identical JD content yields the exact
- * same fingerprint; changing JD content or comments produces a new fingerprint.
+ * Compute a deterministic, content-based SHA-256 fingerprint over ALL meaningful interview
+ * evaluation criteria (excluding volatile generation/update timestamps!) and all unrestricted,
+ * non-app candidate feedback comments. Rebuilding a kit from identical JD content yields the
+ * exact same fingerprint; changing ANY JD evaluation criterion (including custom lookFor,
+ * summary, probes, followUps, keywords, rubrics, or live JD source text) or comments produces
+ * a new fingerprint and invalidates prior approvals across all surfaces.
  */
 export function computeEvidenceFingerprint({
   kit,
   comments = [],
   commentsTruncated = false,
-  appCommentIds = null
+  appCommentIds = null,
+  liveSourceContentHash = null
 }) {
   const feedbackComments = comments
     .filter((c) => {
@@ -75,7 +78,6 @@ export function computeEvidenceFingerprint({
     })
     .map((c) => ({
       id: String(c.id || ''),
-      updated: String(c.updated || c.created || ''),
       authorAccountId: String(c.authorAccountId || ''),
       bodyText: String(c.bodyText || '').trim()
     }))
@@ -87,11 +89,21 @@ export function computeEvidenceFingerprint({
     workplaceSetting: kit?.workplaceSetting || '',
     sourceType: kit?.source?.type || '',
     sourceRef: kit?.source?.ref || '',
+    sourceContentHash: String(liveSourceContentHash || kit?.source?.contentHash || ''),
     competencies: (kit?.competencies || []).map((c) => ({
       id: c.id || '',
-      name: c.name || '',
+      order: Number(c.order || 0),
       isCustom: Boolean(c.isCustom),
-      questionPrompts: (c.questions || []).map((q) => q.prompt || ''),
+      name: c.name || '',
+      interviewerRole: c.interviewerRole || '',
+      summary: c.summary || '',
+      matchedKeywords: Array.isArray(c.matchedKeywords) ? c.matchedKeywords : [],
+      roleSpecificProbe: c.roleSpecificProbe || '',
+      questions: (c.questions || []).map((q) => ({
+        prompt: q.prompt || '',
+        followUps: Array.isArray(q.followUps) ? q.followUps : [],
+        lookFor: q.lookFor || ''
+      })),
       rubric: c.rubric || {}
     })),
     commentsTruncated: Boolean(commentsTruncated),
@@ -195,9 +207,35 @@ function hasObservableEvidence(sentence) {
 
 /**
  * Match a block or line of feedback to one of the kit's competencies.
+ * Supports stable anonymized references ("Custom Competency #N", "Competency #N") used by
+ * Jira sub-tasks / fallback Tasks and structured feedback so Confluence custom JD titles
+ * never need to be copied into Jira comments to score accurately.
  */
 function matchCompetency(text, competencies) {
   const lower = String(text || '').toLowerCase();
+
+  // 1. Direct stable reference match: "Custom Competency #N" (strictly prefers custom competencies)
+  const customRefMatch = lower.match(/\bcustom\s+competency\s*#\s*(\d+)\b/i);
+  if (customRefMatch) {
+    const targetNum = Number(customRefMatch[1]);
+    const exactOrderCustom = competencies.find(
+      (c, idx) => Boolean(c.isCustom) && Number(c.order || idx + 1) === targetNum
+    );
+    if (exactOrderCustom) return exactOrderCustom;
+    const customList = competencies.filter((c) => Boolean(c.isCustom));
+    if (targetNum >= 1 && targetNum <= customList.length) {
+      return customList[targetNum - 1];
+    }
+  }
+
+  // 2. Direct stable reference match: "Competency #N"
+  const genericRefMatch = lower.match(/\bcompetency\s*#\s*(\d+)\b/i);
+  if (genericRefMatch) {
+    const targetNum = Number(genericRefMatch[1]);
+    const exactOrder = competencies.find((c, idx) => Number(c.order || idx + 1) === targetNum);
+    if (exactOrder) return exactOrder;
+  }
+
   let best = null;
   let bestScore = 0;
 
@@ -280,7 +318,8 @@ export function analyzeInterviewerFeedback({
   totalCommentCount = null,
   candidateName = '',
   issueKey = '',
-  appCommentIds = null
+  appCommentIds = null,
+  liveSourceContentHash = null
 }) {
   const competencies = kit?.competencies || [];
 
@@ -551,17 +590,18 @@ export function analyzeInterviewerFeedback({
     kit,
     comments,
     commentsTruncated,
-    appCommentIds
+    appCommentIds,
+    liveSourceContentHash
   });
 
   const memo = {
-    memoVersion: '2.1.0',
+    memoVersion: '2.2.0',
     restrictedCommentsExcluded: true,
     excludedRestrictedCommentCount: restrictedComments.length,
     generatedAt,
     evidenceFingerprint,
     commentsTruncated: Boolean(commentsTruncated),
-    totalCommentCount: totalCommentCount ?? comments.length,
+    totalCommentCount: commentsTruncated ? null : (totalCommentCount ?? feedbackComments.length),
     issueKey: issueKey || kit?.issueKey || null,
     candidateName: candidateName || issueKey || 'Candidate',
     roleTitle: kit?.roleTitle || 'Hiring Role',

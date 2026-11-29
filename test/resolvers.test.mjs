@@ -85,10 +85,16 @@ function createMockKvs({ failTransact = false } = {}) {
   const store = new Map();
   let failTransactFlag = failTransact;
   let staleQueryDelayFlag = false;
+  let failKvsReadsFlag = false;
   let nextSetFault = null; // { mode: 'delay'|'503_before'|'503_after', ms?: number, keyPrefix?: string }
 
   const mockKvs = {
     get: async (key) => {
+      if (failKvsReadsFlag) {
+        const err = new Error('Simulated Forge KVS 503 read outage');
+        err.status = 503;
+        throw err;
+      }
       const val = store.get(key);
       return val === undefined ? undefined : structuredClone(val);
     },
@@ -186,6 +192,9 @@ function createMockKvs({ failTransact = false } = {}) {
     setStaleQueryDelay: (flag) => {
       staleQueryDelayFlag = Boolean(flag);
     },
+    setFailKvsReads: (flag) => {
+      failKvsReadsFlag = Boolean(flag);
+    },
     setNextSetFault: (fault) => {
       nextSetFault = fault;
     }
@@ -203,7 +212,7 @@ function createMockAtlassianEnvironment({
   permissionProfile = 'approver',
   currentUser = { accountId: 'acct-hiring-mgr', displayName: 'Taylor Morgan' }
 } = {}) {
-  const { store: kvsStore, mockKvs, setFailTransact, setStaleQueryDelay, setNextSetFault } = createMockKvs();
+  const { store: kvsStore, mockKvs, setFailTransact, setStaleQueryDelay, setFailKvsReads, setNextSetFault } = createMockKvs();
   const issueProperties = new Map();
   const issueLinks = [];
   const confluenceSpaces = [
@@ -588,6 +597,7 @@ function createMockAtlassianEnvironment({
     },
     setFailTransact,
     setStaleQueryDelay,
+    setFailKvsReads,
     setNextSetFault
   };
 }
@@ -894,8 +904,7 @@ test('Improvement 4: Governance gate blocks unacknowledged PROCEED_TO_OFFER on f
     assert.equal(pub.ok, true);
     assert.equal(pub.approvalIsCurrent, true);
     const savedPage = env.confluencePages.get(pub.page.pageId);
-    assert.match(savedPage.body.storage.value, /Immutable Human Decision Audit Trail/);
-    assert.match(savedPage.body.storage.value, /HOLD MORE EVIDENCE/);
+    assert.match(savedPage.body.storage.value, /Latest Recorded Human Decision/);
     assert.match(savedPage.body.storage.value, /PROCEED TO OFFER/);
     assert.doesNotMatch(savedPage.body.storage.value, /acct-hiring-mgr/, 'Confluence Brief must omit raw accountId');
   } finally {
@@ -2346,6 +2355,270 @@ test('G3d-4 (Item 4): Retryable Confluence JD auto-init via pendingConfluenceJdI
       /503/,
       'legacyPropertyReadError must still be reported even when legacy-approval-ref: also exists'
     );
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+// ============================================================================
+// G3e Remediation Verification Tests (Criteria Invalidation, Custom Task Scoring,
+// Zero Emails in KVS, 503-After Pointer Repair & Fail-Explicit Outage States)
+// ============================================================================
+
+test('G3e-1 (Item 1a): Editing JD custom evaluation criteria invalidates prior approval across Panel, Hub, get-interview-kit, and Decision Brief', async () => {
+  const env = createMockAtlassianEnvironment();
+  const jdV1 = `
+    <h2>Clinic Operations Coordinator</h2>
+    <p>Coordinate front-desk EHR check-ins and family communication.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>Sample Chart Audit</td><td>Clinical Lead</td><td>Review 1 sample chart per shift</td></tr>
+      </tbody>
+    </table>
+  `;
+  env.confluencePages.get('55501').body.storage.value = jdV1;
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  const hubCtx = { accountId: 'acct-hiring-mgr', extension: { project: { key: 'HIRE' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const dec1 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Approved hold under v1 criteria (1 sample chart).',
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint
+      },
+      context: ctx
+    });
+    assert.equal(dec1.ok, true);
+
+    // Edit Confluence JD custom criteria from "1 sample chart" -> "5 sample charts"
+    env.confluencePages.get('55501').body.storage.value = jdV1.replace('Review 1 sample chart', 'Review 5 sample charts');
+    env.confluencePages.get('55501').version.number = 2;
+
+    // 1. Immediately (even BEFORE clicking Refresh Interview Kit), all 3 live surfaces detect stale approval!
+    const [panelBeforeRefresh, hubBeforeRefresh, actionBeforeRefresh] = await Promise.all([
+      panelResolvers.getPanelState({ context: ctx }),
+      hubResolvers.getProjectHubState({ payload: {}, context: hubCtx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, ctx)
+    ]);
+    assert.equal(panelBeforeRefresh.approvalIsCurrent, false, 'Panel must invalidate prior approval when live JD changes');
+    assert.equal(
+      hubBeforeRefresh.candidates.find((c) => c.key === 'HIRE-1').approvalIsCurrent,
+      false,
+      'Hub must invalidate prior approval when live JD changes'
+    );
+    assert.equal(actionBeforeRefresh.approvalIsCurrent, false, 'get-interview-kit must invalidate prior approval when live JD changes');
+
+    // 2. After refreshing kit + re-analyzing, ALL 3 live surfaces AND newly published Confluence Decision Brief STILL mark prior approval stale!
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo2 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.notEqual(memo2.memo.evidenceFingerprint, memo1.memo.evidenceFingerprint);
+
+    const [panelAfterRefresh, hubAfterRefresh, actionAfterRefresh, briefAfterRefresh] = await Promise.all([
+      panelResolvers.getPanelState({ context: ctx }),
+      hubResolvers.getProjectHubState({ payload: {}, context: hubCtx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, ctx),
+      panelResolvers.publishDecisionBriefToConfluence({ payload: { spaceId: '100' }, context: ctx })
+    ]);
+    assert.equal(panelAfterRefresh.approvalIsCurrent, false);
+    assert.equal(hubAfterRefresh.candidates.find((c) => c.key === 'HIRE-1').approvalIsCurrent, false);
+    assert.equal(actionAfterRefresh.approvalIsCurrent, false);
+    assert.equal(briefAfterRefresh.ok, true);
+    assert.equal(briefAfterRefresh.approvalIsCurrent, false);
+    assert.match(env.confluencePages.get(briefAfterRefresh.page.pageId).body.storage.value, /RE-REVIEW REQUIRED/);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3e-2 (Item 1b): Custom task feedback ("Custom Competency #1 (3/4)") scores accurately, structured feedback hides custom title, subtasks KVS stores minimal IDs, and Confluence candidate omits JD title', async () => {
+  const env = createMockAtlassianEnvironment();
+  env.confluencePages.get('55501').title = 'CONFIDENTIAL_JD_TITLE_DO_NOT_COPY';
+  env.confluencePages.get('55501').body.storage.value = `
+    <h2>Clinic Coordinator</h2>
+    <p>Manage patient scheduling and hygiene audits.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>SECRET_CUSTOM_RUBRIC_NAME</td><td>SECRET_OWNER</td><td>SECRET_EVALUATION_RULE</td></tr>
+      </tbody>
+    </table>
+  `;
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    // 1. Confluence contentAction creates candidate WITHOUT copying Confluence JD Title into Jira description
+    const createdCand = await confluenceActionResolvers.createCandidateFromJd({
+      payload: { projectKey: 'HIRE', candidateName: 'Alex Fictional', roleTitle: 'Clinic Coordinator', createSubtasks: false },
+      context: { accountId: 'acct-hiring-mgr', extension: { content: { id: '55501' } } }
+    });
+    assert.equal(createdCand.ok, true);
+    const createdJiraIssue = env.jiraIssues.get(createdCand.issueKey);
+    assert.doesNotMatch(JSON.stringify(createdJiraIssue.fields.description), /CONFIDENTIAL_JD_TITLE_DO_NOT_COPY/);
+
+    // 2. Build kit on HIRE-1, clear comments, create sub-tasks, verify KVS subtasks: stores ONLY operational IDs
+    env.jiraComments.set('HIRE-1', []);
+    const built = await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    assert.equal(built.ok, true);
+    const tasksRes = await panelResolvers.createInterviewerSubtasks({ context: ctx });
+    assert.equal(tasksRes.ok, true);
+    const storedSubtasks = env.kvsStore.get('subtasks:HIRE-1');
+    assert.doesNotMatch(
+      JSON.stringify(storedSubtasks),
+      /SECRET_CUSTOM_RUBRIC_NAME|SECRET_OWNER|SECRET_EVALUATION_RULE|competencyName|interviewerRole|summary/,
+      'subtasks:<issueKey> in KVS must store ONLY operational IDs'
+    );
+
+    // 3. Interviewer follows task prompt ("Custom Competency #1 (3/4): ...") -> scores EXACTLY 1 on custom competency!
+    env.jiraComments.get('HIRE-1').push({
+      id: '88001',
+      author: { displayName: 'Dr. Hannah Sato', accountId: 'acct-sato' },
+      created: '2026-11-29T09:00:00.000Z',
+      updated: '2026-11-29T09:00:00.000Z',
+      body: textToAdf('Interviewer: Dr. Hannah Sato\nCustom Competency #1 (3/4): Walked through auditing 14 patient charts with zero discrepancies.')
+    });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const customRow = memo1.memo.evidenceTable.find((r) => r.competencyName === 'SECRET_CUSTOM_RUBRIC_NAME');
+    assert.equal(customRow.scoreCount, 1);
+    assert.equal(customRow.averageScore, 3);
+
+    // 4. Panel submitStructuredFeedback posts anonymized "Custom Competency #1 (4/4)" to Jira comment (never leaks raw custom name!)
+    const fbRes = await panelResolvers.submitStructuredFeedback({
+      payload: {
+        interviewerName: 'Marcus Bennett',
+        competencyId: built.kit.competencies[0].id,
+        competencyName: built.kit.competencies[0].name,
+        score: 4,
+        evidence: 'Demonstrated step-by-step protocol verification across 25 shift records.'
+      },
+      context: ctx
+    });
+    assert.equal(fbRes.ok, true);
+    assert.equal(fbRes.postedHeader, 'Custom Competency #1');
+    const latestComment = env.jiraComments.get('HIRE-1').at(-1);
+    assert.doesNotMatch(JSON.stringify(latestComment.body), /SECRET_CUSTOM_RUBRIC_NAME/);
+    const customRowAfter = fbRes.memo.evidenceTable.find((r) => r.competencyName === 'SECRET_CUSTOM_RUBRIC_NAME');
+    assert.equal(customRowAfter.scoreCount, 2);
+    assert.equal(customRowAfter.averageScore, 3.5);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3e-3 (Item 2): Zero email addresses (real or fictional) are EVER persisted anywhere in KVS', async () => {
+  const env = createMockAtlassianEnvironment();
+  env.jiraIssues.get('HIRE-1').fields.description = textToAdf(
+    'Clinic Operations Coordinator role. Contact hr-recruiting@oakridge-example.test or clinic-ops@oakridge-example.test for EHR scheduling and HIPAA sanitization checklists.'
+  );
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: {}, context: ctx });
+    await panelResolvers.createInterviewerSubtasks({ context: ctx });
+    const memo = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const dec = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Holding pending follow-up email with panelist@oakridge-example.test on safety checklists.',
+        expectedMemoFingerprint: memo.memo.evidenceFingerprint
+      },
+      context: ctx
+    });
+    assert.equal(dec.ok, true);
+
+    for (const [kvsKey, kvsVal] of env.kvsStore.entries()) {
+      const serialized = JSON.stringify(kvsVal);
+      assert.doesNotMatch(
+        serialized,
+        /oakridge-example\.test|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+        `KVS entry "${kvsKey}" MUST NOT contain any email address`
+      );
+    }
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3e-4 (Items 3 & 4): 503_after + retry repairs latest-decision pointer for lag-free visibility & anonymization, AND KVS read outages fail explicitly (never 0 records)', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  const hubCtx = { accountId: 'acct-hiring-mgr', extension: { project: { key: 'HIRE' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const fp1 = memo1.memo.evidenceFingerprint;
+
+    // 1. Inject Codex's exact G3e fault: 503_after on decision:HIRE-1:<fp1>, followed by same-request retry!
+    env.setNextSetFault({ mode: '503_after', keyPrefix: 'decision:HIRE-1:' });
+    const reqPayload = {
+      decision: 'HOLD_MORE_EVIDENCE',
+      rationale: 'Holding after initial review; testing 503_after pointer repair.',
+      expectedMemoFingerprint: fp1,
+      idempotencyKey: 'idem-g3e-503-after'
+    };
+    const firstAttempt = await panelResolvers.recordHumanApproval({ payload: reqPayload, context: ctx });
+    assert.equal(firstAttempt.ok, false, '503_after must report failure on first attempt');
+
+    const retryAttempt = await panelResolvers.recordHumanApproval({ payload: reqPayload, context: ctx });
+    assert.equal(retryAttempt.ok, true);
+    assert.equal(retryAttempt.idempotentReplay, true);
+    assert.ok(env.kvsStore.has('latest-decision:HIRE-1'), 'idempotentReplay MUST repair latest-decision:<issueKey>');
+
+    // 2. Add a new comment (fp2 != fp1) AND enable staleQueryDelay(true) -> Panel, Hub, get-interview-kit MUST STILL see prior decision!
+    env.jiraComments.get('HIRE-1').push({
+      id: '99100',
+      author: { displayName: 'Elena Ortiz', accountId: 'acct-ortiz' },
+      created: '2026-11-29T09:30:00.000Z',
+      updated: '2026-11-29T09:30:00.000Z',
+      body: textToAdf('Interviewer: Elena Ortiz\nEmpathetic Patient & Family Communication (4/4): De-escalated anxious parent cleanly.')
+    });
+    env.setStaleQueryDelay(true);
+
+    const [panelLag, hubLag, actionLag] = await Promise.all([
+      panelResolvers.getPanelState({ context: ctx }),
+      hubResolvers.getProjectHubState({ payload: {}, context: hubCtx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, ctx)
+    ]);
+    assert.equal(panelLag.approval?.decision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(panelLag.approvalIsCurrent, false);
+    assert.equal(hubLag.candidates.find((c) => c.key === 'HIRE-1').approvalDecision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(hubLag.candidates.find((c) => c.key === 'HIRE-1').approvalIsCurrent, false);
+    assert.equal(actionLag.humanApproval?.decision, 'HOLD_MORE_EVIDENCE');
+    assert.match(actionLag.memoStatus, /^STALE_REQUIRES_REREVIEW/);
+
+    // 3. Admin anonymization under staleQueryDelay(true) STILL finds & anonymizes BOTH latest-decision and decision:<fp1>!
+    env.setPermissionProfile('admin');
+    const anonRes = await panelResolvers.anonymizeApproverAccount({
+      payload: { targetAccountId: 'acct-hiring-mgr', purgeLegacyMemo: true },
+      context: ctx
+    });
+    assert.equal(anonRes.ok, true);
+    assert.equal(anonRes.verificationStatus, 'CLEANED');
+    assert.equal(anonRes.anonymizedRecordCount, 1);
+    assert.equal(env.kvsStore.get('latest-decision:HIRE-1').approverAccountId, 'ERASED_USER');
+    assert.equal(env.kvsStore.get(`decision:HIRE-1:${fp1}`).approverAccountId, 'ERASED_USER');
+
+    // 4. KVS read outage MUST fail explicitly (UNAVAILABLE / FAILED_UNAVAILABLE), NEVER silently return 0 records!
+    env.setFailKvsReads(true);
+    const [panelOutage, actionOutage, issueCleanupOutage, hubCleanupOutage] = await Promise.all([
+      panelResolvers.getPanelState({ context: ctx }),
+      getInterviewKitAction({ issueKey: 'HIRE-1' }, ctx),
+      panelResolvers.anonymizeApproverAccount({ payload: { targetAccountId: 'acct-hiring-mgr' }, context: ctx }),
+      hubResolvers.runProjectPrivacyCleanup({ payload: { targetAccountId: 'acct-hiring-mgr' }, context: hubCtx })
+    ]);
+    // getPanelState fails loudly (ok: false) or marks decisionReadStatus UNAVAILABLE
+    assert.equal(panelOutage.ok === false || panelOutage.decisionReadStatus === 'UNAVAILABLE', true);
+    assert.equal(actionOutage.success === false || actionOutage.memoStatus === 'DECISION_STATUS_UNAVAILABLE', true);
+    assert.equal(issueCleanupOutage.ok, false);
+    assert.equal(issueCleanupOutage.verificationStatus, 'FAILED_UNAVAILABLE');
+    assert.equal(hubCleanupOutage.ok, false);
+    assert.equal(hubCleanupOutage.verificationStatus, 'FAILED_UNAVAILABLE');
   } finally {
     resetAtlassianClients();
   }

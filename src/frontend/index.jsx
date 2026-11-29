@@ -241,7 +241,8 @@ const App = () => {
     try {
       const res = await invoke('submitStructuredFeedback', {
         interviewerName: fbInterviewer.trim() || 'Panel Interviewer',
-        competencyName: fbCompOption.label,
+        competencyId: fbCompOption.value,
+        competencyName: fbCompOption.rawName || fbCompOption.label,
         score: Number(fbScoreOption.value),
         evidence: fbEvidence.trim()
       });
@@ -437,9 +438,15 @@ const App = () => {
         setErrorMsg(res?.error || 'Could not complete privacy cleanup.');
       } else {
         setPrivacyTargetAccountId('');
-        setNotice(
-          `Privacy cleanup completed on ${res.issueKey}: anonymized ${res.anonymizedRecordCount} decision record(s); legacy memo purged: ${res.legacyMemoPurged ? 'yes' : 'no'}.`
-        );
+        if (res.verificationStatus === 'NO_MATCH_RECHECK_IF_RECENT') {
+          setNotice(
+            `Checked ${res.issueKey}: no matching records found on direct keys. ${res.consistencyNote}`
+          );
+        } else {
+          setNotice(
+            `Privacy cleanup completed on ${res.issueKey}: anonymized ${res.anonymizedRecordCount} decision record(s); legacy memo purged: ${res.legacyMemoPurged ? 'yes' : 'no'}.`
+          );
+        }
         await loadState();
       }
     } catch (err) {
@@ -497,8 +504,13 @@ const App = () => {
     }))
   ];
 
+  const isConfluenceKit = kit?.source?.type === 'confluence-page';
   const competencyOptions = (kit?.competencies || []).map((c) => ({
-    label: c.name,
+    label:
+      isConfluenceKit && c.isCustom
+        ? `Custom Competency #${c.order || 1} — ${c.name} (posts as Custom Competency #${c.order || 1})`
+        : c.name,
+    rawName: c.name,
     value: c.id
   }));
 
@@ -1074,6 +1086,65 @@ const App = () => {
                   </Text>
                 </SectionMessage>
 
+                {state?.decisionReadStatus === 'UNAVAILABLE' ? (
+                  <SectionMessage appearance="error" title="Decision Status Temporarily Unavailable">
+                    <Text>
+                      {state.decisionReadError || 'Could not verify stored human decision from Forge KVS. Do not assume no decision exists; reload before recording a new decision.'}
+                    </Text>
+                  </SectionMessage>
+                ) : null}
+
+                {/* Latest Human Decision + Preserved Unverified Legacy Reference — ALWAYS visible even before drafting a new memo */}
+                {approval ? (
+                  <SectionMessage
+                    appearance={approvalIsCurrent && !memoIsStale ? 'success' : 'warning'}
+                    title={
+                      approvalIsCurrent && !memoIsStale
+                        ? `Latest Human Decision (Current Evidence): ${approval.decision.replace(/_/g, ' ')}`
+                        : `Re-Review Required — Latest Prior Decision (${approval.decision.replace(/_/g, ' ')}) Was Recorded On Older Evidence`
+                    }
+                  >
+                    <Stack space="space.050">
+                      <Text>
+                        {approval.trustLevel === 'LEGACY_PRE_V3_KVS'
+                          ? `Legacy Self-Entered Name (Unverified Pre-v3): ${approval.reviewerName}`
+                          : `Verified Approver: ${approval.reviewerName}`}
+                      </Text>
+                      <Text>Timestamp (UTC): {approval.approvedAt}</Text>
+                      {approval.approvedMemoFingerprint ? (
+                        <Text size="small">Evidence Fingerprint: {String(approval.approvedMemoFingerprint).slice(0, 16)}</Text>
+                      ) : null}
+                      <Text>Rationale: {approval.rationale}</Text>
+                      {approval.flagsExplicitlyAcknowledged ? (
+                        <Text size="small">
+                          Governance Gate: User explicitly acknowledged unresolved flags before proceeding.
+                        </Text>
+                      ) : null}
+                    </Stack>
+                  </SectionMessage>
+                ) : null}
+
+                {state?.legacyPropertyReadError ? (
+                  <SectionMessage appearance="warning" title="Legacy Jira Property Temporarily Unreadable">
+                    <Text>
+                      Could not check pre-v3 Jira issue property ({state.legacyPropertyReadError}). Existing Jira properties were not modified.
+                    </Text>
+                  </SectionMessage>
+                ) : null}
+
+                {legacyUnverifiedApproval ? (
+                  <SectionMessage
+                    appearance="warning"
+                    title={`Legacy Pre-v3 Jira Property Reference (Unverified): ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
+                  >
+                    <Text>
+                      {legacyUnverifiedApproval.source === 'legacy-v2-jira-property-readonly'
+                        ? `Read directly (read-only) from original pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}). Never modified by v3.4 and not treated as a verified KVS decision.`
+                        : `Preserved separately from a pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}) for historical reference and not treated as a verified KVS decision.`}
+                    </Text>
+                  </SectionMessage>
+                ) : null}
+
                 {!memo ? (
                   <EmptyState
                     header="No draft decision memo yet"
@@ -1141,7 +1212,7 @@ const App = () => {
                           </Button>
                           <Button
                             appearance="default"
-                            isDisabled={busy || !permissions.canEdit || !selectedPublishSpace?.value}
+                            isDisabled={busy || !permissions.canEdit || !selectedPublishSpace?.value || state?.decisionReadStatus === 'UNAVAILABLE'}
                             onClick={handlePublishDecisionToConfluence}
                           >
                             {publishedPages?.decisionPage && publishedPages.decisionPage.spaceId === selectedPublishSpace?.value
@@ -1178,7 +1249,7 @@ const App = () => {
                     {memoIsStale ? (
                       <SectionMessage appearance="warning" title="Evidence Changed Since Draft Memo — Re-Analysis Required">
                         <Text>
-                          Jira comments or the interview kit changed after this memo was drafted. Click &quot;Analyze Feedback &amp; Draft Memo&quot; above before recording a human decision.
+                          Jira comments, JD criteria, or the interview kit changed after this memo was drafted. Click &quot;Analyze Feedback &amp; Draft Memo&quot; above before recording a human decision.
                         </Text>
                       </SectionMessage>
                     ) : null}
@@ -1186,130 +1257,14 @@ const App = () => {
                     {state?.excludedRestrictedCommentCount > 0 ? (
                       <SectionMessage appearance="information" title="Restricted Jira Comments Excluded From Shared Memo">
                         <Text>
-                          {state.excludedRestrictedCommentCount} Jira comment(s) with role/group visibility restrictions were excluded from shared KVS analysis and exports to preserve Jira access boundaries.
+                          {state.excludedRestrictedCommentCount} Jira comment(s) with role/group visibility restrictions were excluded from shared analysis and exports to preserve Jira access boundaries.
                         </Text>
                       </SectionMessage>
-                    ) : null}
-
-                    {/* Latest Human Decision + Preserved Unverified Legacy Reference + Immutable Approval Audit Trail */}
-                    {approval ? (
-                      <SectionMessage
-                        appearance={approvalIsCurrent && !memoIsStale ? 'success' : 'warning'}
-                        title={
-                          approvalIsCurrent && !memoIsStale
-                            ? `Latest Human Decision (Current Evidence): ${approval.decision.replace(/_/g, ' ')}`
-                            : `Re-Review Required — Prior Decision (${approval.decision.replace(/_/g, ' ')}) Was Recorded On Older Evidence`
-                        }
-                      >
-                        <Stack space="space.050">
-                          <Text>
-                            {approval.trustLevel === 'LEGACY_PRE_V3_KVS'
-                              ? `Legacy Self-Entered Name (Unverified Pre-v3): ${approval.reviewerName}`
-                              : `Verified Approver: ${approval.reviewerName}`}
-                          </Text>
-                          <Text>Timestamp (UTC): {approval.approvedAt}</Text>
-                          {approval.approvedMemoFingerprint ? (
-                            <Text size="small">Evidence Fingerprint: {String(approval.approvedMemoFingerprint).slice(0, 16)}</Text>
-                          ) : null}
-                          <Text>Rationale: {approval.rationale}</Text>
-                          {approval.flagsExplicitlyAcknowledged ? (
-                            <Text size="small">
-                              Governance Gate: User explicitly acknowledged unresolved flags before proceeding.
-                            </Text>
-                          ) : null}
-                        </Stack>
-                      </SectionMessage>
-                    ) : null}
-
-                    {state?.legacyPropertyReadError ? (
-                      <SectionMessage appearance="warning" title="Legacy Jira Property Temporarily Unreadable">
-                        <Text>
-                          Could not check pre-v3 Jira issue property ({state.legacyPropertyReadError}). Existing Jira properties were not modified.
-                        </Text>
-                      </SectionMessage>
-                    ) : null}
-
-                    {legacyUnverifiedApproval ? (
-                      <SectionMessage
-                        appearance="warning"
-                        title={`Legacy Pre-v3 Jira Property Reference (Unverified): ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
-                      >
-                        <Text>
-                          {legacyUnverifiedApproval.source === 'legacy-v2-jira-property-readonly'
-                            ? `Read directly (read-only) from original pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}). Never modified by v3.3 and not treated as a verified KVS decision.`
-                            : `Preserved separately from a pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}) for historical reference and not treated as a verified KVS decision.`}
-                        </Text>
-                      </SectionMessage>
-                    ) : null}
-
-                    {approvalHistory.length > 0 ? (
-                      <Box xcss={cardStyle}>
-                        <Stack space="space.100">
-                          <Inline spread="space-between" alignBlock="center" shouldWrap>
-                            <Heading size="xsmall">
-                              Immutable Human Decision Audit Trail ({approvalHistory.length})
-                            </Heading>
-                            <Lozenge appearance="inprogress">Atomic Append-Only KVS</Lozenge>
-                          </Inline>
-                          <DynamicTable
-                            head={{
-                              cells: [
-                                { key: 'seq', content: 'Entry & Decision' },
-                                { key: 'who', content: 'Verified Approver & Time' },
-                                { key: 'rationale', content: 'Evidence-Based Rationale' }
-                              ]
-                            }}
-                            rows={approvalHistory.map((entry, idx) => ({
-                              key: entry.entryId || `hist-${idx}`,
-                              cells: [
-                                {
-                                  key: 'seq',
-                                  content: (
-                                    <Stack space="space.050">
-                                      <Text weight="bold">#{entry.sequence || idx + 1}</Text>
-                                      <Lozenge
-                                        appearance={
-                                          entry.decision === 'DO_NOT_PROCEED'
-                                            ? 'removed'
-                                            : entry.decision === 'PROCEED_TO_OFFER'
-                                              ? 'success'
-                                              : 'moved'
-                                        }
-                                      >
-                                        {String(entry.decision || '').replace(/_/g, ' ')}
-                                      </Lozenge>
-                                      {entry.trustLevel === 'LEGACY_PRE_V3_KVS' ? (
-                                        <Lozenge appearance="default">Legacy Pre-v3</Lozenge>
-                                      ) : null}
-                                      {entry.flagsExplicitlyAcknowledged ? (
-                                        <Lozenge appearance="moved">Flags Ack&apos;d</Lozenge>
-                                      ) : null}
-                                    </Stack>
-                                  )
-                                },
-                                {
-                                  key: 'who',
-                                  content: (
-                                    <Stack space="space.050">
-                                      <Text weight="bold">{entry.reviewerName}</Text>
-                                      <Text size="small">{entry.approvedAt}</Text>
-                                      {entry.approvedMemoFingerprint ? (
-                                        <Text size="small">Ver: {String(entry.approvedMemoFingerprint).slice(0, 10)}</Text>
-                                      ) : null}
-                                    </Stack>
-                                  )
-                                },
-                                { key: 'rationale', content: entry.rationale }
-                              ]
-                            }))}
-                          />
-                        </Stack>
-                      </Box>
                     ) : null}
 
                     <Box xcss={cardStyle}>
                       <Stack space="space.150">
-                        <Heading size="xsmall">Record Human Hiring Manager Decision</Heading>
+                        <Heading size="xsmall">Record Latest Human Hiring Manager Decision</Heading>
                         {!permissions.canApproveHiring ? (
                           <SectionMessage appearance="warning" title="Approver Permission Required">
                             <Text>
@@ -1369,12 +1324,12 @@ const App = () => {
                           id="decision-rationale"
                           value={rationale}
                           onChange={(e) => setRationale(e.target.value)}
-                          placeholder="Summarize why you are proceeding, requesting follow-up on unscored competencies, or declining based on observed evidence..."
+                          placeholder="Summarize why you are proceeding, requesting follow-up on unscored competencies, or declining based on observed evidence (avoid entering emails or unnecessary personal data)..."
                         />
 
                         <Checkbox
                           id="post-audit-comment-checkbox"
-                          label="Opt-in: Also post a human-decision audit summary comment on this Jira issue (visible to all issue viewers)"
+                          label="Opt-in: Also post a human-decision summary comment on this Jira issue (visible to all issue viewers)"
                           isChecked={postAuditComment}
                           onChange={(e) => setPostAuditComment(Boolean(e?.target?.checked))}
                         />
@@ -1382,7 +1337,7 @@ const App = () => {
                         {approval && approvalIsCurrent && !memoIsStale ? (
                           <SectionMessage appearance="information" title="Decision Already Recorded For This Evidence Version">
                             <Text>
-                              An immutable human decision ({approval.decision.replace(/_/g, ' ')}) is already recorded for this exact evidence fingerprint. Add new debrief or interviewer feedback comments to Jira and click &quot;Analyze Feedback &amp; Draft Memo&quot; if a new decision round is needed.
+                              A human decision ({approval.decision.replace(/_/g, ' ')}) is already recorded for this exact evidence fingerprint. Update the JD criteria or add new interview feedback comments in Jira and click &quot;Analyze Feedback &amp; Draft Memo&quot; if a new decision is needed.
                             </Text>
                           </SectionMessage>
                         ) : null}
@@ -1392,6 +1347,7 @@ const App = () => {
                           isDisabled={
                             busy ||
                             !permissions.canApproveHiring ||
+                            state?.decisionReadStatus === 'UNAVAILABLE' ||
                             memoIsStale ||
                             memo?.commentsTruncated ||
                             Boolean(approval && approvalIsCurrent && !memoIsStale) ||
@@ -1403,35 +1359,35 @@ const App = () => {
                         </Button>
                       </Stack>
                     </Box>
-
-                    {permissions.canAdminister ? (
-                      <Box xcss={subtleBoxStyle}>
-                        <Stack space="space.100">
-                          <Heading size="xsmall">Project Admin: Privacy Cleanup &amp; Account Anonymization</Heading>
-                          <HelperMessage>
-                            Replaces a closed/erased Atlassian accountId with &quot;ERASED_USER&quot; (and removes legacy cached display names) in this issue&apos;s KVS decision records while preserving hiring decisions, and optionally purges pre-v3 cached memo records.
-                          </HelperMessage>
-                          <Label labelFor="privacy-acct-id">Atlassian accountId to Anonymize (Optional)</Label>
-                          <Textfield
-                            id="privacy-acct-id"
-                            value={privacyTargetAccountId}
-                            onChange={(e) => setPrivacyTargetAccountId(e.target.value)}
-                            placeholder="e.g. 712020:..."
-                          />
-                          <Checkbox
-                            id="privacy-purge-legacy-memo"
-                            label="Also purge any pre-v3 cached memo:<issueKey> KVS record on this issue"
-                            isChecked={purgeLegacyMemoFlag}
-                            onChange={(e) => setPurgeLegacyMemoFlag(Boolean(e?.target?.checked))}
-                          />
-                          <Button appearance="subtle" isDisabled={busy} onClick={handleRunIssuePrivacyCleanup}>
-                            Run Issue Privacy Cleanup
-                          </Button>
-                        </Stack>
-                      </Box>
-                    ) : null}
                   </Stack>
                 )}
+
+                {permissions.canAdminister ? (
+                  <Box xcss={subtleBoxStyle}>
+                    <Stack space="space.100">
+                      <Heading size="xsmall">Project Admin: Privacy Cleanup &amp; Account Anonymization</Heading>
+                      <HelperMessage>
+                        Replaces a closed/erased Atlassian accountId with &quot;ERASED_USER&quot; (and removes legacy cached display names) in this issue&apos;s KVS decision records while preserving the decision, and optionally purges pre-v3 cached memo records. Available even before drafting a new memo.
+                      </HelperMessage>
+                      <Label labelFor="privacy-acct-id">Atlassian accountId to Anonymize (Optional)</Label>
+                      <Textfield
+                        id="privacy-acct-id"
+                        value={privacyTargetAccountId}
+                        onChange={(e) => setPrivacyTargetAccountId(e.target.value)}
+                        placeholder="e.g. 712020:..."
+                      />
+                      <Checkbox
+                        id="privacy-purge-legacy-memo"
+                        label="Also purge any pre-v3 cached memo:<issueKey> KVS record on this issue"
+                        isChecked={purgeLegacyMemoFlag}
+                        onChange={(e) => setPurgeLegacyMemoFlag(Boolean(e?.target?.checked))}
+                      />
+                      <Button appearance="subtle" isDisabled={busy} onClick={handleRunIssuePrivacyCleanup}>
+                        Run Issue Privacy Cleanup
+                      </Button>
+                    </Stack>
+                  </Box>
+                ) : null}
               </Stack>
             </Box>
           </TabPanel>
