@@ -6,7 +6,7 @@ This is the single definition of what a hiring decision is in Interview Loop Kit
 - Pure rules: `src/domain/decisionModel.js`
 - Storage: `src/services/atlassianService.js` (`loadIssueDecisions`, `recordDecision`)
 - The one read path every surface uses: `readCurrentDecisionView()` in `src/index.js`
-- Regression suite: `test/audit-scenarios.test.mjs` (every audit scenario from G3 to G3f)
+- Regression suite: `test/audit-scenarios.test.mjs` (every audit scenario from G3 to G3g)
 
 ## 1. Decision kinds
 
