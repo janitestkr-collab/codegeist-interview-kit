@@ -4,6 +4,7 @@
  */
 
 import { containsSensitiveBiasPattern } from './feedbackEngine.js';
+import { computeCustomCompetencyRef } from './kitEngine.js';
 
 const REDACTED_CONFLUENCE_PLACEHOLDER = '[Redacted in Confluence export — inspect sensitive flag directly in Jira Issue Panel]';
 
@@ -258,6 +259,10 @@ export function buildSubtaskDescription({ kit, competency, parentIssueKey, candi
   const isConfluenceSourced = kit?.source?.type === 'confluence-page';
   const isProtectedCustomComp = Boolean(competency?.isCustom) && (isConfluenceSourced || isFallbackLinkedTask);
   const compOrder = competency?.order || 1;
+  // Order- and title-independent reference interviewers copy into feedback (docs/DECISION_MODEL.md §10)
+  const compLabel = competency?.isCustom
+    ? `Custom Competency #${compOrder} [${competency.stableRef || computeCustomCompetencyRef(competency.name)}]`
+    : `Custom Competency #${compOrder}`;
 
   // Strict source-visibility preservation:
   // For Confluence-sourced kits and fallback linked Tasks (which may not inherit parent restrictions),
@@ -271,17 +276,17 @@ export function buildSubtaskDescription({ kit, competency, parentIssueKey, candi
       ? `Confluence Page ID ${kit.source.ref}`
       : `parent Jira issue ${parentIssueKey}`;
     return [
-      `[INTERVIEWER ASSIGNMENT — Custom Competency #${compOrder}]`,
+      `[INTERVIEWER ASSIGNMENT — ${compLabel}]`,
       `Parent Candidate Issue: ${parentIssueKey}`,
       `Suggested Interviewer Role: Assigned Interviewer`,
       sourceRefLine,
       '',
       '1. STAR Behavioural Questions to Ask:',
-      `Q1: Ask the candidate for a concrete past example aligned to Custom Competency #${compOrder} defined in ${q1Ref}. What actions did they take and what was the measurable outcome?`,
+      `Q1: Ask the candidate for a concrete past example aligned to ${compLabel} defined in ${q1Ref}. What actions did they take and what was the measurable outcome?`,
       '  - Follow-up: What standard or checklist guided their decision?',
       '  - Follow-up: What obstacle occurred mid-way and how did they resolve it?',
       '  - Look for: Verifiable past behaviour, clear personal ownership, and measurable outcome.',
-      `Q2: Ask about a challenging trade-off or cross-team coordination scenario related to Custom Competency #${compOrder}. What did they adjust afterward?`,
+      `Q2: Ask about a challenging trade-off or cross-team coordination scenario related to ${compLabel}. What did they adjust afterward?`,
       '  - Follow-up: How did they verify results with stakeholders?',
       '  - Look for: Clear ownership, concrete before-and-after impact, and willingness to iterate on evidence.',
       '',
@@ -296,7 +301,7 @@ export function buildSubtaskDescription({ kit, competency, parentIssueKey, candi
       '',
       `4. How to Submit Feedback (post as a comment on ${parentIssueKey}):`,
       'Interviewer: <Your Name>',
-      `Custom Competency #${compOrder} (<1-4>/4): <Describe the specific situation, action taken, and measurable outcome the candidate shared.>`
+      `${compLabel} (<1-4>/4): <Describe the specific situation, action taken, and measurable outcome the candidate shared.>`
     ].join('\n');
   }
 

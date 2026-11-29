@@ -2,6 +2,21 @@
 
 All notable changes to **Interview Loop Kit** are documented here.
 
+## [3.5.0] - 2026-11-29 (development — G3f Remediation: One Decision Model, Tests First)
+### Decision model (`docs/DECISION_MODEL.md`)
+- **Latest decision = newest log entry.** Decisions are appended to `decision:<issueKey>:log-NNNNNN` (one `FAIL_IF_EXISTS` write per slot) with a PII-free `decision-head:<issueKey>`; readers find the newest slot with direct reads only (head + forward probe). Only that decision is compared with the live evidence fingerprint, so an older offer can no longer replace a newer "Do Not Proceed" when the evidence reverts, and a re-review decision can be recorded on reverted evidence.
+- **One read path.** Issue Panel, Hiring Loop Hub, `get-interview-kit` / `analyze-candidate-feedback`, Decision Brief publishing and the approval response all use `readCurrentDecisionView` + the pure `deriveDecisionView` (`CURRENT` / `STALE` / `UNAVAILABLE` / `NONE`).
+- **No approvals on an outdated kit.** If the live JD differs from the content the stored kit was built from, approval is refused (`kitOutdated`) until **Refresh Interview Kit**; the panel shows custom criteria from the live JD.
+- **Decisions survive write failures.** A decision committed just before a 503 is found by direct reads even when list queries lag (never shown as 0 decisions / Draft); unreadable storage returns `UNAVAILABLE`, refuses recording before any write, blocks Decision Brief publishing and is counted in `kpis.decisionUnavailableCount`. Optional `expectedLatestDecisionId` refuses approvals made on a stale view.
+### Scoring, privacy and Jira copies
+- **Stable score attribution:** custom competencies get title-free ids/refs (`custom-xxxxxxxx`, `[CC-XXXXXXXX]`) used by structured feedback and interviewer tasks; reordered/renamed/removed JD rows never move a score, and ambiguous number-only references are listed in `memo.unresolvedCompetencyReferences` for re-review.
+- **Interviewer identity:** calibration distinguishes Jira author accounts (plus optional `Interviewer:` label), so two people with the same display name produce a split.
+- **KVS minimization:** no custom-criteria sentences, no schedule free text (normalized tags only), no title-derived task ids, and internationalized email addresses are redacted; Admin Privacy Cleanup also scrubs emails left in older rationales and rewrites legacy title-derived task ids.
+- **Confluence → Jira:** the role field defaults to a generic workplace label; a role equal to the JD page title is never copied into the Jira summary or description.
+- **UI state:** a failed panel/hub reload clears the previous state (no stale badge or zero KPIs); the panel badge shows "Decision Status Unavailable".
+### Verification
+- Added `test/audit-scenarios.test.mjs` (25 literal audit scenarios from G3 to G3f; 9 failed on v3.4.0 before the fix) and a v2.0.0 production-data fixture; **72/72 tests pass**. Six existing tests that asserted the v3.4 key layout now assert the decision-log layout (same behaviour). `forge lint` clean; deployed `3.5.0` to development (Runs on Atlassian eligible).
+
 ## [3.4.0] - 2026-11-29 (development — G3e Remediation, Criteria-Bound Fingerprints & Focused Latest-Decision Architecture)
 ### Fixed & Hardened
 - **Criteria-Bound Evidence Fingerprints & Live JD Change Detection:** Included ALL meaningful evaluation criteria (`summary`, `interviewerRole`, `matchedKeywords`, `roleSpecificProbe`, `questions` prompts/`followUps`/`lookFor`, `rubric`, and live normalized JD `sourceContentHash`) in `computeEvidenceFingerprint`, while removing volatile comment `updated` timestamps. Editing a Confluence JD's custom evaluation criteria immediately invalidates prior approvals across Issue Panel, Hiring Loop Hub, `get-interview-kit`, and newly published Confluence Decision Briefs (even before clicking *Refresh Interview Kit*).

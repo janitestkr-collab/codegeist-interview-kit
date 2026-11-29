@@ -1,16 +1,22 @@
 import Resolver from '@forge/resolver';
-import { computeSourceContentHash, generateInterviewKit } from './domain/kitEngine.js';
+import {
+  computeAmbiguousCompetencyNumbers,
+  computeCustomCompetencyRef,
+  computeSourceContentHash,
+  generateInterviewKit,
+  hydrateCustomCriteria
+} from './domain/kitEngine.js';
 import {
   analyzeInterviewerFeedback,
   computeEvidenceFingerprint,
   evaluateApprovalGovernanceGate,
   isAppGeneratedComment,
-  isApprovalCurrentForMemo,
   isCompleteMemo,
   isRestrictedJiraComment,
   CONFLUENCE_PUBLISH_COMMENT_MARKER,
   HUMAN_AUDIT_COMMENT_MARKER
 } from './domain/feedbackEngine.js';
+import { DECISION_STATUS, deriveDecisionView, isKitOutdated } from './domain/decisionModel.js';
 import { DEMO_DATASET } from './domain/demoSeedData.js';
 import {
   buildAppPageOwnershipMarker,
@@ -90,7 +96,9 @@ async function verifyCallerKitSourceAccess(kit, pageAccessCache = null) {
     const result = {
       allowed: true,
       sourceContentHash: computeSourceContentHash(page.bodyStorage || ''),
-      sourceVersionNumber: page.versionNumber || 1
+      sourceVersionNumber: page.versionNumber || 1,
+      // In-memory only (never persisted): used to show custom criteria from the live JD
+      sourceText: page.bodyStorage || ''
     };
     if (pageAccessCache) pageAccessCache.set(pageId, result);
     return result;
@@ -118,13 +126,84 @@ function resolveLiveSourceContentHash(kit, issue, sourceAccess = null) {
 }
 
 /**
- * Compute live caller-scoped evidence memo & freshness strictly from the invoking user's
- * currently visible unrestricted Jira comments and live JD source hash.
+ * Display copy of a stored kit: custom-competency criteria come from the live JD the caller was just
+ * verified to read (KVS keeps only placeholders). Never persist or fingerprint the result.
+ */
+function presentKit(kit, issue, sourceAccess = null) {
+  if (!kit) return null;
+  const liveText =
+    kit.source?.type === 'confluence-page'
+      ? sourceAccess?.sourceText || ''
+      : kit.source?.type === 'jira-description'
+        ? issue?.descriptionText || ''
+        : '';
+  return hydrateCustomCriteria(kit, liveText);
+}
+
+/**
+ * The one read path for "the current decision" (docs/DECISION_MODEL.md §9). The issue panel, the
+ * Hiring Loop Hub, the get-interview-kit / analyze actions, Decision Brief publishing and the
+ * post-write approval response all call this; no surface selects a decision on its own.
+ * `kit` must be the STORED kit (never a hydrated display copy) so fingerprints match.
+ */
+async function readCurrentDecisionView({
+  issueKey,
+  kit,
+  issue,
+  commentsData = null,
+  appCommentIds = null,
+  sourceAccess = null,
+  includeHistory = true
+}) {
+  const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
+  const liveEvidenceFingerprint =
+    kit && commentsData
+      ? computeEvidenceFingerprint({
+          kit,
+          comments: commentsData.comments,
+          commentsTruncated: commentsData.truncated,
+          appCommentIds,
+          liveSourceContentHash
+        })
+      : null;
+  const kitOutdated = isKitOutdated(kit, liveSourceContentHash);
+  const log = await loadIssueDecisions(issueKey, { includeHistory });
+  const view = deriveDecisionView({
+    latestDecision: log.latestDecision,
+    liveEvidenceFingerprint,
+    kitOutdated,
+    readStatus: log.decisionReadStatus
+  });
+  return { ...log, ...view, liveEvidenceFingerprint, liveSourceContentHash, kitOutdated };
+}
+
+/**
+ * Load everything readCurrentDecisionView needs for one issue (used by callers that do not
+ * already hold the live issue, kit and comments).
+ */
+async function loadDecisionViewForIssue(issueKey) {
+  const [issue, kit, commentsData, appCommentIds] = await Promise.all([
+    getJiraIssue(issueKey),
+    loadInterviewKit(issueKey),
+    getJiraIssueCommentsPaginated(issueKey),
+    loadAppCreatedCommentIds(issueKey)
+  ]);
+  const sourceAccess = kit ? await verifyCallerKitSourceAccess(kit) : { allowed: true, sourceContentHash: null };
+  if (!sourceAccess.allowed) {
+    return { sourceAccessDenied: true, error: sourceAccess.error };
+  }
+  return readCurrentDecisionView({ issueKey, kit, issue, commentsData, appCommentIds, sourceAccess });
+}
+
+/**
+ * Compute live caller-scoped evidence memo & memo freshness strictly from the invoking user's
+ * currently visible unrestricted Jira comments and live JD source hash. Decision status is NOT
+ * decided here — it comes from readCurrentDecisionView().
  */
 function evaluateLiveEvidenceState({
   kit,
   memoMeta,
-  currentDecision,
+  latestDecision = null,
   commentsData,
   appCommentIds,
   candidateName = '',
@@ -146,7 +225,6 @@ function evaluateLiveEvidenceState({
       liveMemo: null,
       liveEvidenceFingerprint: null,
       memoIsStale: false,
-      approvalIsCurrent: false,
       excludedRestrictedCommentCount
     };
   }
@@ -166,23 +244,16 @@ function evaluateLiveEvidenceState({
   const memoIsStale = Boolean(
     hasAnalyzedMeta && memoMeta.evidenceFingerprint !== liveEvidenceFingerprint
   );
-  const approvalIsCurrent = Boolean(
-    currentDecision &&
-      hasAnalyzedMeta &&
-      !memoIsStale &&
-      isApprovalCurrentForMemo(currentDecision, liveMemo)
-  );
 
-  // Only show the analyzed memo view once the user has triggered Analyze Feedback (or a decision exists),
-  // and ALWAYS serve the freshly computed liveMemo (zero stale cached quotes or restricted leaks).
-  const memo = hasAnalyzedMeta || currentDecision ? liveMemo : null;
+  // Only show the analyzed memo view once the user has triggered Analyze Feedback (or a fingerprint-bound
+  // decision exists), and ALWAYS serve the freshly computed liveMemo (zero stale cached quotes or restricted leaks).
+  const memo = hasAnalyzedMeta || Boolean(latestDecision?.approvedMemoFingerprint) ? liveMemo : null;
 
   return {
     memo,
     liveMemo,
     liveEvidenceFingerprint,
     memoIsStale,
-    approvalIsCurrent,
     excludedRestrictedCommentCount
   };
 }
@@ -253,12 +324,16 @@ function mergeSubtasksWithLiveJira(
       continue;
     }
     if (!/^\[Interview\]/i.test(st.summary || '')) continue;
+    const customRefMatch = st.summary.match(/\[(CC-[0-9A-F]{8})\]/i);
     const customNumMatch = st.summary.match(/Custom\s+Competency\s*#\s*(\d+)/i);
-    const matchedComp =
-      (customNumMatch
-        ? competencies.find((c, idx) => Boolean(c.isCustom) && Number(c.order || idx + 1) === Number(customNumMatch[1]))
-        : null) ||
-      competencies.find((c) => st.summary.toLowerCase().includes(c.name.toLowerCase()));
+    const matchedComp = customRefMatch
+      ? competencies.find(
+          (c) => Boolean(c.isCustom) && (c.stableRef || computeCustomCompetencyRef(c.name)) === customRefMatch[1].toUpperCase()
+        )
+      : (customNumMatch
+          ? competencies.find((c, idx) => Boolean(c.isCustom) && Number(c.order || idx + 1) === Number(customNumMatch[1]))
+          : null) ||
+        competencies.find((c) => st.summary.toLowerCase().includes(c.name.toLowerCase()));
     const parts = st.summary.replace(/^\[Interview\]\s*/i, '').split(/\s+—\s+/);
     byKey.set(st.key, {
       competencyId: matchedComp?.id || `jira-${st.key.toLowerCase()}`,
@@ -340,12 +415,16 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
   if (pendingConfluenceJdId) {
     kit.pendingConfluenceJdId = pendingConfluenceJdId;
   }
+  // Positions whose competency changed across refreshes make number-only feedback references ambiguous
+  const previousKit = await loadInterviewKit(issue.key);
+  kit.ambiguousCompetencyNumbers = computeAmbiguousCompetencyNumbers(previousKit, kit);
 
-  await saveInterviewKit(issue.key, kit);
+  const { kit: storedKit } = await saveInterviewKit(issue.key, kit);
   return {
     ok: true,
     issueKey: issue.key,
-    kit,
+    kit: hydrateCustomCriteria(storedKit, jdText),
+    storedKit,
     sourceFallbackWarning
   };
 }
@@ -373,7 +452,7 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
       throw new Error(`No interview kit exists on ${validKey}, and you do not have Jira Edit Issue permission to initialize one.`);
     }
     const built = await executeBuildInterviewKit({ issueKey: issue.key, context });
-    kit = built.kit;
+    kit = built.storedKit;
     sourceAccess = { allowed: true, sourceContentHash: kit?.source?.contentHash || null };
   } else {
     sourceAccess = await verifyCallerKitSourceAccess(kit);
@@ -407,6 +486,7 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
 
   // Persist ONLY non-PII analysis timestamp & fingerprint to KVS (zero comment quotes, names, or counts)
   await saveDecisionMemoMeta(issue.key, memo);
+  const kitOutdated = isKitOutdated(kit, liveSourceContentHash);
 
   let postedCommentId = null;
   let commentError = null;
@@ -427,6 +507,10 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
     issueKey: issue.key,
     postedCommentId,
     commentError,
+    kitOutdated,
+    kitOutdatedWarning: kitOutdated
+      ? 'The job description changed after this interview kit was built. Refresh the interview kit before recording a human decision.'
+      : null,
     memo
   };
 }
@@ -451,17 +535,19 @@ async function executeCreateInterviewerSubtasks({ issueKey, kitOverride = null, 
     kitOverride ? Promise.resolve(kitOverride) : loadInterviewKit(validKey),
     kitOverride ? Promise.resolve([]) : loadSubtaskAssignments(validKey)
   ]);
-  const kit = kitOverride || storedKit;
+  const baseKit = kitOverride || storedKit;
 
-  if (!kit || !Array.isArray(kit.competencies) || kit.competencies.length === 0) {
+  if (!baseKit || !Array.isArray(baseKit.competencies) || baseKit.competencies.length === 0) {
     return { ok: false, error: 'Build an interview kit first before creating role-based interview tasks.' };
   }
 
   // Re-verify Confluence JD source visibility before creating Jira tasks from a Confluence-sourced kit
-  const sourceAccess = await verifyCallerKitSourceAccess(kit);
+  const sourceAccess = await verifyCallerKitSourceAccess(baseKit);
   if (!sourceAccess.allowed) {
     return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
   }
+  // Same JD-derived task text as before for non-protected tasks (protected custom tasks stay generic)
+  const kit = presentKit(baseKit, issue, sourceAccess);
 
   const issueTypes = await getProjectIssueTypes(issue.projectKey);
   const subtaskType = issueTypes.find((t) => t.subtask);
@@ -486,14 +572,19 @@ async function executeCreateInterviewerSubtasks({ issueKey, kitOverride = null, 
   for (const comp of kit.competencies) {
     // Never copy user-authored Custom Competency names/owners into Confluence-sourced tasks OR fallback linked Tasks
     const hideCustomSummary = Boolean(comp.isCustom) && (isConfluenceSourcedKit || willUseFallbackTask);
+    const customTaskLabel = comp.isCustom
+      ? `[Interview] Custom Competency #${comp.order || 1} [${comp.stableRef || computeCustomCompetencyRef(comp.name)}] — Assigned Interviewer`
+      : null;
+    const legacyCustomTaskLabel = `[Interview] Custom Competency #${comp.order || 1} — Assigned Interviewer`;
     const expectedSummary = hideCustomSummary
-      ? `[Interview] Custom Competency #${comp.order || 1} — Assigned Interviewer`
+      ? customTaskLabel
       : `[Interview] ${comp.name} — ${comp.interviewerRole}`.slice(0, 250);
 
     const alreadyAssigned = assignments.find(
       (a) =>
         a.competencyId === comp.id ||
         (a.summary && a.summary.toLowerCase() === expectedSummary.toLowerCase()) ||
+        (hideCustomSummary && a.summary && a.summary.toLowerCase() === legacyCustomTaskLabel.toLowerCase()) ||
         (!comp.isCustom && a.summary && a.summary.toLowerCase().includes(comp.name.toLowerCase()))
     );
     if (alreadyAssigned && alreadyAssigned.issueKey) {
@@ -529,9 +620,7 @@ async function executeCreateInterviewerSubtasks({ issueKey, kitOverride = null, 
 
     if (!createdIssue) {
       mode = 'linked-task';
-      const fallbackSummary = comp.isCustom
-        ? `[Interview] Custom Competency #${comp.order || 1} — Assigned Interviewer`
-        : expectedSummary;
+      const fallbackSummary = comp.isCustom ? customTaskLabel : expectedSummary;
       const fallbackDesc = buildSubtaskDescription({
         kit,
         competency: comp,
@@ -645,13 +734,12 @@ export async function analyzeCandidateFeedbackAction(payload, context) {
 
     console.log('[rovo:analyze-candidate-feedback]', JSON.stringify({ issueKey, postDraftComment }));
     const result = await executeAnalyzeCandidateFeedback({ issueKey, postDraftComment, context });
-    const decisionState = await loadIssueDecisions(result.issueKey, {
-      liveEvidenceFingerprint: result.memo.evidenceFingerprint
-    });
-    const approval = decisionState.latestDecision;
-    const approvalIsCurrent = Boolean(
-      decisionState.currentDecision && isApprovalCurrentForMemo(decisionState.currentDecision, result.memo)
-    );
+    const view = await loadDecisionViewForIssue(result.issueKey);
+    if (view.sourceAccessDenied) {
+      return { success: false, sourceAccessDenied: true, error: view.error };
+    }
+    const approval = view.latestDecision;
+    const approvalIsCurrent = view.approvalIsCurrent;
     return {
       success: true,
       issueKey: result.issueKey,
@@ -670,6 +758,9 @@ export async function analyzeCandidateFeedbackAction(payload, context) {
       postedCommentId: result.postedCommentId,
       humanApproval: approval || null,
       approvalIsCurrent,
+      decisionStatus: view.decisionStatus,
+      decisionReadStatus: view.decisionReadStatus,
+      kitOutdated: result.kitOutdated,
       draftMemoText: result.memo.markdownDraft
     };
   } catch (error) {
@@ -703,35 +794,25 @@ export async function getInterviewKitAction(payload, context) {
       }
     }
 
-    const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
-    const liveFp = kit
-      ? computeEvidenceFingerprint({
-          kit,
-          comments: commentsData.comments,
-          commentsTruncated: commentsData.truncated,
-          appCommentIds,
-          liveSourceContentHash
-        })
-      : null;
-    const decisionState = await loadIssueDecisions(issueKey, { liveEvidenceFingerprint: liveFp });
-    const approval = decisionState.latestDecision;
+    const view = await readCurrentDecisionView({ issueKey, kit, issue, commentsData, appCommentIds, sourceAccess });
+    const approval = view.latestDecision;
 
     const liveState = evaluateLiveEvidenceState({
       kit,
       memoMeta,
-      currentDecision: decisionState.currentDecision,
+      latestDecision: approval,
       commentsData,
       appCommentIds,
       candidateName: issue.summary,
       issueKey,
-      liveSourceContentHash
+      liveSourceContentHash: view.liveSourceContentHash
     });
 
     let memoStatus = liveState.memo?.status || 'NOT_DRAFTED';
-    if (decisionState.decisionReadStatus === 'UNAVAILABLE') {
+    if (view.decisionStatus === DECISION_STATUS.UNAVAILABLE) {
       memoStatus = 'DECISION_STATUS_UNAVAILABLE';
     } else if (approval) {
-      memoStatus = liveState.approvalIsCurrent
+      memoStatus = view.approvalIsCurrent
         ? `HUMAN_REVIEWED_${approval.decision}`
         : `STALE_REQUIRES_REREVIEW_PRIOR_${approval.decision}`;
     } else if (liveState.memoIsStale) {
@@ -742,20 +823,23 @@ export async function getInterviewKitAction(payload, context) {
       success: true,
       issueKey,
       hasKit: Boolean(kit),
-      kit: kit || null,
+      kit: presentKit(kit, issue, sourceAccess),
+      kitOutdated: view.kitOutdated,
       hasMemo: Boolean(liveState.memo),
       memoStatus,
       memoIsStale: liveState.memoIsStale,
-      approvalIsCurrent: decisionState.decisionReadStatus === 'OK' ? liveState.approvalIsCurrent : false,
-      decisionReadStatus: decisionState.decisionReadStatus,
-      decisionReadError: decisionState.decisionReadError || null,
+      approvalIsCurrent: view.approvalIsCurrent,
+      decisionStatus: view.decisionStatus,
+      staleReason: view.staleReason,
+      decisionReadStatus: view.decisionReadStatus,
+      decisionReadError: view.decisionReadError || null,
       memoSummary: liveState.memo?.summaryBanner || null,
       vagueFlagCount: liveState.memo?.vagueJudgementFlags?.length || 0,
       missingScoreCount: liveState.memo?.missingScores?.length || 0,
       excludedRestrictedCommentCount: liveState.excludedRestrictedCommentCount,
       humanApproval: approval || null,
-      legacyUnverifiedApproval: decisionState.legacyUnverifiedApproval || null,
-      legacyPropertyReadError: decisionState.legacyPropertyReadError || null
+      legacyUnverifiedApproval: view.legacyUnverifiedApproval || null,
+      legacyPropertyReadError: view.legacyPropertyReadError || null
     };
   } catch (error) {
     console.error('[rovo:get-interview-kit] error:', error.message);
@@ -805,7 +889,7 @@ export const panelResolvers = {
       if ((!kit || kit.pendingConfluenceJdId) && hasConfluenceAutoInitMarker && permissions.canEdit) {
         try {
           const built = await executeBuildInterviewKit({ issueKey: validKey, context });
-          kit = built.kit;
+          kit = built.storedKit;
           autoInitializedFromConfluence = kit?.source?.type === 'confluence-page';
           autoInitFallbackWarning = built.sourceFallbackWarning || null;
         } catch (err) {
@@ -827,46 +911,27 @@ export const panelResolvers = {
         }
       }
 
-      const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
-      const liveFp = kit
-        ? computeEvidenceFingerprint({
-            kit,
-            comments: commentsData.comments,
-            commentsTruncated: commentsData.truncated,
-            appCommentIds,
-            liveSourceContentHash
-          })
-        : null;
-
-      const [legacyKitReference, decisionState] = await Promise.all([
+      const [legacyKitReference, view] = await Promise.all([
         !kit ? loadLegacyKitReference(validKey) : Promise.resolve(null),
-        loadIssueDecisions(validKey, { liveEvidenceFingerprint: liveFp })
+        readCurrentDecisionView({ issueKey: validKey, kit, issue, commentsData, appCommentIds, sourceAccess })
       ]);
 
-      const approvalHistory = await hydrateApprovalDisplayNames(decisionState.decisions);
-      const currentDecisionHydrated = decisionState.currentDecision
-        ? approvalHistory.find((d) => d.entryId === decisionState.currentDecision.entryId) ||
-          (await hydrateApprovalDisplayNames([decisionState.currentDecision]))[0]
+      const approvalHistory = await hydrateApprovalDisplayNames(view.decisions);
+      const approval = view.latestDecision
+        ? approvalHistory.find((d) => d.entryId === view.latestDecision.entryId) ||
+          (await hydrateApprovalDisplayNames([view.latestDecision]))[0]
         : null;
-      const latestDecisionHydrated = decisionState.latestDecision
-        ? approvalHistory.find((d) => d.entryId === decisionState.latestDecision.entryId) ||
-          (await hydrateApprovalDisplayNames([decisionState.latestDecision]))[0]
-        : null;
-      const approval =
-        currentDecisionHydrated ||
-        latestDecisionHydrated ||
-        (approvalHistory.length > 0 ? approvalHistory[approvalHistory.length - 1] : null);
 
       // Compute live caller-scoped evidence state (strictly unrestricted live comments & live JD hash)
       const liveState = evaluateLiveEvidenceState({
         kit,
         memoMeta,
-        currentDecision: currentDecisionHydrated,
+        latestDecision: view.latestDecision,
         commentsData,
         appCommentIds,
         candidateName: issue.summary,
         issueKey: validKey,
-        liveSourceContentHash
+        liveSourceContentHash: view.liveSourceContentHash
       });
 
       const subtasks = mergeSubtasksWithLiveJira(
@@ -902,7 +967,8 @@ export const panelResolvers = {
         commentsTruncated: commentsData.truncated,
         excludedRestrictedCommentCount: liveState.excludedRestrictedCommentCount,
         permissions,
-        kit: kit || null,
+        kit: presentKit(kit, issue, sourceAccess),
+        kitOutdated: view.kitOutdated,
         legacyKitReference,
         autoInitializedFromConfluence,
         autoInitFallbackWarning,
@@ -910,11 +976,13 @@ export const panelResolvers = {
         memoIsStale: liveState.memoIsStale,
         liveEvidenceFingerprint: liveState.liveEvidenceFingerprint,
         approval,
-        approvalIsCurrent: decisionState.decisionReadStatus === 'OK' ? liveState.approvalIsCurrent : false,
-        decisionReadStatus: decisionState.decisionReadStatus,
-        decisionReadError: decisionState.decisionReadError || null,
-        legacyUnverifiedApproval: decisionState.legacyUnverifiedApproval || null,
-        legacyPropertyReadError: decisionState.legacyPropertyReadError || null,
+        approvalIsCurrent: view.approvalIsCurrent,
+        decisionStatus: view.decisionStatus,
+        staleReason: view.staleReason,
+        decisionReadStatus: view.decisionReadStatus,
+        decisionReadError: view.decisionReadError || null,
+        legacyUnverifiedApproval: view.legacyUnverifiedApproval || null,
+        legacyPropertyReadError: view.legacyPropertyReadError || null,
         approvalHistory,
         currentUser: currentUser || null,
         subtasks,
@@ -1044,7 +1112,7 @@ export const panelResolvers = {
       const isConfluenceCustom =
         kit?.source?.type === 'confluence-page' && Boolean(matchedComp?.isCustom);
       const commentCompetencyHeader = isConfluenceCustom
-        ? `Custom Competency #${matchedComp.order || 1}`
+        ? `Custom Competency #${matchedComp.order || 1} [${matchedComp.stableRef || computeCustomCompetencyRef(matchedComp.name)}]`
         : matchedComp?.name || String(competencyName || competencyId).trim();
 
       const authorLabel = String(interviewerName || currentUser?.displayName || 'Panel Interviewer').trim();
@@ -1083,6 +1151,11 @@ export const panelResolvers = {
         expectedMemoFingerprint = '',
         idempotencyKey = ''
       } = payload || {};
+      // Optimistic check: the decision the reviewer saw as latest (null = none). Absent = not checked.
+      const expectedLatestDecisionId =
+        payload && Object.prototype.hasOwnProperty.call(payload, 'expectedLatestDecisionId')
+          ? payload.expectedLatestDecisionId || null
+          : undefined;
 
       if (!rationale || String(rationale).trim().length < 10) {
         return { ok: false, error: 'Please enter at least 10 characters of evidence-based rationale.' };
@@ -1115,6 +1188,15 @@ export const panelResolvers = {
         }
       }
 
+      const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
+      if (kit && isKitOutdated(kit, liveSourceContentHash)) {
+        return {
+          ok: false,
+          kitOutdated: true,
+          error: 'The job description changed after this interview kit was built, so the criteria you reviewed are out of date. Click "Refresh Interview Kit", re-run Analyze Feedback, and review the updated criteria before recording a decision.'
+        };
+      }
+
       if (!kit || !memoMeta?.evidenceFingerprint) {
         return {
           ok: false,
@@ -1123,7 +1205,6 @@ export const panelResolvers = {
         };
       }
 
-      const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
       const restrictedCount = commentsData.comments.filter(
         (c) => !isAppGeneratedComment(c, appCommentIds) && isRestrictedJiraComment(c)
       ).length;
@@ -1213,13 +1294,16 @@ export const panelResolvers = {
           unresolvedFlagsAtApproval: gate.unresolvedFlags,
           flagsExplicitlyAcknowledged: gate.acknowledged
         },
-        { idempotencyKey }
+        { idempotencyKey, expectedLatestDecisionId }
       );
 
       if (!committed.ok) {
         return {
           ok: false,
           alreadyDecidedForEvidence: Boolean(committed.alreadyDecidedForEvidence),
+          staleDecisionView: Boolean(committed.staleDecisionView),
+          concurrentDecisionRecorded: Boolean(committed.concurrentDecisionRecorded),
+          decisionStatusUnavailable: Boolean(committed.decisionStatusUnavailable),
           existingDecision: committed.approval?.decision || null,
           error: committed.error
         };
@@ -1258,7 +1342,7 @@ export const panelResolvers = {
         }
       }
 
-      const decisionsAfter = await loadIssueDecisions(issueKey, { liveEvidenceFingerprint: liveFingerprint });
+      const decisionsAfter = await readCurrentDecisionView({ issueKey, kit, issue, commentsData, appCommentIds, sourceAccess });
       const hydratedHistory = await hydrateApprovalDisplayNames(decisionsAfter.decisions);
       const hydratedApproval =
         hydratedHistory.find((d) => d.entryId === committed.approval.entryId) || {
@@ -1270,6 +1354,8 @@ export const panelResolvers = {
         ok: true,
         approval: hydratedApproval,
         approvalHistory: hydratedHistory,
+        approvalIsCurrent: decisionsAfter.approvalIsCurrent,
+        decisionStatus: decisionsAfter.decisionStatus,
         idempotentReplay: committed.idempotentReplay,
         legacyUnverifiedApproval: decisionsAfter.legacyUnverifiedApproval || null,
         legacyPropertyReadError: decisionsAfter.legacyPropertyReadError || null,
@@ -1353,7 +1439,7 @@ export const panelResolvers = {
 
       const title = `Interview Kit: ${kit.roleTitle} (${issue.key})`.slice(0, 250);
       const htmlBody = buildInterviewKitConfluenceHtml({
-        kit,
+        kit: presentKit(kit, issue, sourceAccess),
         issueKey: issue.key,
         candidateName: issue.summary
       });
@@ -1452,36 +1538,28 @@ export const panelResolvers = {
         return { ok: false, error: 'Draft a decision memo first before publishing to Confluence.' };
       }
 
-      const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
-      const liveFp = computeEvidenceFingerprint({
-        kit,
-        comments: commentsData.comments,
-        commentsTruncated: commentsData.truncated,
-        appCommentIds,
-        liveSourceContentHash
-      });
-      const decisionState = await loadIssueDecisions(issueKey, { liveEvidenceFingerprint: liveFp });
-      if (decisionState.decisionReadStatus === 'UNAVAILABLE') {
+      const view = await readCurrentDecisionView({ issueKey, kit, issue, commentsData, appCommentIds, sourceAccess });
+      if (view.decisionStatus === DECISION_STATUS.UNAVAILABLE) {
         return {
           ok: false,
           decisionStatusUnavailable: true,
-          error: decisionState.decisionReadError || 'Cannot publish Decision Brief while decision storage is temporarily unavailable.'
+          error: view.decisionReadError || 'Cannot publish Decision Brief while decision storage is temporarily unavailable.'
         };
       }
-      const approvalHistory = decisionState.decisions;
-      const approval = decisionState.latestDecision;
+      const approvalHistory = view.decisions;
+      const approval = view.latestDecision;
       const liveState = evaluateLiveEvidenceState({
         kit,
         memoMeta,
-        currentDecision: decisionState.currentDecision,
+        latestDecision: approval,
         commentsData,
         appCommentIds,
         candidateName: issue.summary,
         issueKey,
-        liveSourceContentHash
+        liveSourceContentHash: view.liveSourceContentHash
       });
       const memo = liveState.liveMemo;
-      const approvalIsCurrent = liveState.approvalIsCurrent;
+      const approvalIsCurrent = view.approvalIsCurrent;
 
       const statusTag = approvalIsCurrent
         ? 'Approved'
@@ -1646,15 +1724,19 @@ export const hubResolvers = {
             };
           }
 
-          // Compute live caller-scoped memo & strongly consistent latest decision
+          // Compute live caller-scoped memo & the one current-decision view
           let memo = null;
           let memoIsStale = false;
-          let approval = null;
-          let approvalHistory = [];
-          let approvalIsCurrent = false;
-          let decisionReadStatus = 'OK';
-          let decisionReadError = null;
-          const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
+          let view = null;
+          const unavailableView = (message) => ({
+            decisions: [],
+            historyCount: null,
+            latestDecision: null,
+            approvalIsCurrent: false,
+            decisionStatus: DECISION_STATUS.UNAVAILABLE,
+            decisionReadStatus: 'UNAVAILABLE',
+            decisionReadError: message
+          });
 
           if (kit) {
             try {
@@ -1662,58 +1744,39 @@ export const hubResolvers = {
                 getJiraIssueCommentsPaginated(issue.key),
                 loadAppCreatedCommentIds(issue.key)
               ]);
-              const liveFp = computeEvidenceFingerprint({
-                kit,
-                comments: commentsData.comments,
-                commentsTruncated: commentsData.truncated,
-                appCommentIds,
-                liveSourceContentHash
-              });
-              const decisionState = await loadIssueDecisions(issue.key, { liveEvidenceFingerprint: liveFp });
-              decisionReadStatus = decisionState.decisionReadStatus;
-              decisionReadError = decisionState.decisionReadError || null;
-              approvalHistory = decisionState.decisions;
-              approval = decisionState.latestDecision;
+              view = await readCurrentDecisionView({ issueKey: issue.key, kit, issue, commentsData, appCommentIds, sourceAccess });
               const liveState = evaluateLiveEvidenceState({
                 kit,
                 memoMeta,
-                currentDecision: decisionState.currentDecision,
+                latestDecision: view.latestDecision,
                 commentsData,
                 appCommentIds,
                 candidateName: issue.summary,
                 issueKey: issue.key,
-                liveSourceContentHash
+                liveSourceContentHash: view.liveSourceContentHash
               });
               memo = liveState.memo;
               memoIsStale = liveState.memoIsStale;
-              approvalIsCurrent = decisionReadStatus === 'OK' ? liveState.approvalIsCurrent : false;
             } catch (err) {
-              // Fail CLOSED on transient live comment/storage failure (never silently report Draft!)
-              const decisionState = await loadIssueDecisions(issue.key).catch((e) => ({
-                decisions: [],
-                latestDecision: null,
-                decisionReadStatus: 'UNAVAILABLE',
-                decisionReadError: e?.message || 'Storage error'
-              }));
-              decisionReadStatus = decisionState.decisionReadStatus || 'UNAVAILABLE';
-              decisionReadError = decisionState.decisionReadError || err?.message || 'Live status unavailable';
-              approvalHistory = decisionState.decisions;
-              approval = decisionState.latestDecision;
-              approvalIsCurrent = false;
+              // Fail CLOSED on transient live comment/storage failure (never silently report Draft!):
+              // without live evidence the latest decision can be shown but never as current.
+              view = await readCurrentDecisionView({ issueKey: issue.key, kit, issue, sourceAccess }).catch((e) =>
+                unavailableView(e?.message || 'Storage error')
+              );
+              if (view.decisionReadStatus === 'OK') {
+                view = { ...view, approvalIsCurrent: false, decisionReadError: err?.message || 'Live status unavailable' };
+              }
               memoIsStale = Boolean(memoMeta);
             }
           } else {
-            const decisionState = await loadIssueDecisions(issue.key).catch((e) => ({
-              decisions: [],
-              latestDecision: null,
-              decisionReadStatus: 'UNAVAILABLE',
-              decisionReadError: e?.message || 'Storage error'
-            }));
-            decisionReadStatus = decisionState.decisionReadStatus;
-            decisionReadError = decisionState.decisionReadError || null;
-            approvalHistory = decisionState.decisions;
-            approval = decisionState.latestDecision;
+            view = await readCurrentDecisionView({ issueKey: issue.key, kit: null, issue }).catch((e) =>
+              unavailableView(e?.message || 'Storage error')
+            );
           }
+          const approval = view.latestDecision;
+          const approvalIsCurrent = view.approvalIsCurrent;
+          const decisionReadStatus = view.decisionReadStatus;
+          const decisionReadError = view.decisionReadError || null;
 
           const isHiringCandidate = Boolean(
             kit ||
@@ -1754,9 +1817,10 @@ export const hubResolvers = {
             calibrationGapCount: memo?.calibrationGaps?.length || 0,
             approvalDecision: approval?.decision || null,
             approvalIsCurrent,
+            decisionStatus: view.decisionStatus,
             decisionReadStatus,
             decisionReadError,
-            approvalHistoryCount: approvalHistory.length,
+            approvalHistoryCount: view.historyCount ?? view.decisions.length,
             approvedAt: approval?.approvedAt || null,
             subtaskCount: subtasks.length,
             hasPublishedKit: Boolean(publishedPages?.kitPage),
@@ -1784,7 +1848,9 @@ export const hubResolvers = {
         ).length,
         staleApprovalCount: candidates.filter(
           (c) => Boolean(c.approvalDecision) && !c.approvalIsCurrent
-        ).length
+        ).length,
+        // Rows whose decision could not be read are neither "reviewed" nor "no decision"
+        decisionUnavailableCount: candidates.filter((c) => c.decisionReadStatus === 'UNAVAILABLE').length
       };
 
       return {
@@ -2033,6 +2099,19 @@ export const hubResolvers = {
 //    Uses Jira as canonical source of truth to avoid Jira/Confluence isolated-KVS split.
 // ============================================================================
 
+const GENERIC_ROLE_TITLE = 'Hiring Role';
+
+function safeDefaultRoleTitle(workplaceSetting) {
+  return workplaceSetting ? `${GENERIC_ROLE_TITLE} (${workplaceSetting})` : GENERIC_ROLE_TITLE;
+}
+
+function isJdTitleCopy(roleTitle, pageTitle) {
+  const norm = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const stripPrefix = (v) => norm(v).replace(/^job\s+description\s*[:—-]\s*/i, '').trim();
+  const input = norm(roleTitle);
+  return Boolean(input) && (input === norm(pageTitle) || stripPrefix(input) === stripPrefix(pageTitle));
+}
+
 export const confluenceActionResolvers = {
   async getConfluenceActionState({ context }) {
     try {
@@ -2047,14 +2126,15 @@ export const confluenceActionResolvers = {
         listJiraProjects()
       ]);
 
-      const cleanedRoleTitle = page.title.replace(/^job\s+description\s*[:—-]\s*/i, '').trim() || page.title;
       const previewKit = generateInterviewKit({
-        roleTitle: cleanedRoleTitle,
+        roleTitle: GENERIC_ROLE_TITLE,
         jdText: page.bodyStorage,
         sourceType: 'confluence-page',
         sourceRef: page.id,
         sourceTitle: page.title
       });
+      // Default role label shown in the form is derived from the detected setting, never the JD title
+      previewKit.roleTitle = safeDefaultRoleTitle(previewKit.workplaceSetting);
 
       return {
         ok: true,
@@ -2124,8 +2204,19 @@ export const confluenceActionResolvers = {
         return { ok: false, error: `No standard issue type found in Jira project ${projectKey}.` };
       }
 
+      // A restricted Confluence JD title must never become a Jira summary/description by default
       const resolvedRole =
-        roleTitleInput || page.title.replace(/^job\s+description\s*[:—-]\s*/i, '').trim() || page.title;
+        roleTitleInput && !isJdTitleCopy(roleTitleInput, page.title)
+          ? roleTitleInput
+          : safeDefaultRoleTitle(
+              generateInterviewKit({
+                roleTitle: GENERIC_ROLE_TITLE,
+                jdText: page.bodyStorage,
+                sourceType: 'confluence-page',
+                sourceRef: page.id,
+                sourceTitle: page.title
+              }).workplaceSetting
+            );
       const summary = `Candidate: ${candidateName} — ${resolvedRole}`.slice(0, 250);
       const descriptionText = [
         `Candidate: ${candidateName}`,

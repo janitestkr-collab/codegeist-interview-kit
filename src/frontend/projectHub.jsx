@@ -28,6 +28,7 @@ import ForgeReconciler, {
   xcss
 } from '@forge/react';
 import { invoke, NavigationTarget, router } from '@forge/bridge';
+import { applyLoadResult } from './loadResult';
 
 const cardStyle = xcss({
   padding: 'space.200',
@@ -110,12 +111,12 @@ const ProjectHubApp = () => {
     setErrorMsg(null);
     try {
       const res = await invoke('getProjectHubState', { includeAllProjectIssues: includeAll });
-      if (!res?.ok) {
-        setErrorMsg(res?.error || 'Failed to load Hiring Loop Hub.');
-      } else {
-        setState(res);
-      }
+      // A failed reload clears the previous rows/KPIs instead of showing them (or zeros) as current
+      const next = applyLoadResult(res, 'Failed to load Hiring Loop Hub.');
+      setState(next.state);
+      if (next.errorMsg) setErrorMsg(next.errorMsg);
     } catch (err) {
+      setState(null);
       setErrorMsg(err?.message || 'Error communicating with Forge resolver.');
     } finally {
       setLoading(false);
@@ -198,16 +199,8 @@ const ProjectHubApp = () => {
   };
 
   const candidates = state?.candidates || [];
-  const kpis = state?.kpis || {
-    totalCandidates: 0,
-    kitsReady: 0,
-    calibrationGapCandidates: 0,
-    biasOrMissingCandidates: 0,
-    biasRiskCandidates: 0,
-    humanReviewedCount: 0,
-    proceedApprovedCurrentCount: 0,
-    staleApprovalCount: 0
-  };
+  // No substitute zeros: KPIs and rows render only from a successful load
+  const kpis = state?.kpis || null;
 
   const filteredCandidates = useMemo(() => {
     switch (filter) {
@@ -432,6 +425,8 @@ const ProjectHubApp = () => {
           </SectionMessage>
         ) : null}
 
+        {kpis ? (
+        <>
         {/* KPI Summary Cards */}
         <Inline space="space.150" shouldWrap>
           <Box xcss={kpiCardStyle}>
@@ -474,6 +469,9 @@ const ProjectHubApp = () => {
                 <Lozenge appearance="success">{kpis.proceedApprovedCurrentCount} Proceed</Lozenge>
                 {kpis.staleApprovalCount > 0 ? (
                   <Lozenge appearance="moved">{kpis.staleApprovalCount} Re-Review</Lozenge>
+                ) : null}
+                {kpis.decisionUnavailableCount > 0 ? (
+                  <Lozenge appearance="removed">{kpis.decisionUnavailableCount} Unavailable</Lozenge>
                 ) : null}
               </Inline>
             </Stack>
@@ -523,6 +521,8 @@ const ProjectHubApp = () => {
             </Stack>
           </Box>
         )}
+        </>
+        ) : null}
 
         {/* Confirmation Modal for Zero-CLI Demo Seeding */}
         <ModalTransition>

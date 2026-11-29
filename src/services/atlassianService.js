@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
+import { customCompetencyId, redactEmailAddresses, toStoredKit } from '../domain/kitEngine.js';
+import { isUnboundDecision, orderDecisionHistory } from '../domain/decisionModel.js';
 
 const ISSUE_PROP_KIT = 'interview-loop-kit';
 const ISSUE_PROP_MEMO = 'interview-loop-memo';
@@ -362,18 +364,16 @@ export async function readJiraIssuePropertyWithStatus(issueKey, propertyKey) {
 }
 
 // ============================================================================
-// Forge KVS Persistence — Strongly-Consistent Latest Decision + Atomic Lock
+// Forge KVS Persistence — Decision Log (docs/DECISION_MODEL.md)
 // (Zero Jira issue-property writes in v3.2+; zero emails or comment quotes in KVS)
 // ============================================================================
 
-const KVS_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-
 /**
- * Recursively redact any email address (real or fictional) before persisting into Forge KVS.
+ * Recursively redact any email address (ASCII or internationalized) before persisting into Forge KVS.
  */
 export function stripEmailsForKvs(value) {
   if (typeof value === 'string') {
-    return value.replace(KVS_EMAIL_RE, '[email-omitted]');
+    return redactEmailAddresses(value);
   }
   if (Array.isArray(value)) {
     return value.map((item) => stripEmailsForKvs(item));
@@ -389,13 +389,8 @@ export function stripEmailsForKvs(value) {
 }
 
 export async function saveInterviewKit(issueKey, kit) {
-  const sanitized = stripEmailsForKvs(kit);
-  if (sanitized && typeof sanitized === 'object') {
-    delete sanitized.roleHighlights;
-    if (sanitized.source && typeof sanitized.source === 'object') {
-      delete sanitized.source.excerpt;
-    }
-  }
+  // toStoredKit drops raw excerpts/highlights and custom criteria prose (read live from the JD instead)
+  const sanitized = stripEmailsForKvs(toStoredKit(kit));
   await activeKvs.set(`kit:${issueKey}`, sanitized);
   return { kit: sanitized };
 }
@@ -485,38 +480,76 @@ function computeDecisionRequestHash(entry) {
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
+const DECISION_LOG_MAX_PROBE = 200;
+const DECISION_HISTORY_DISPLAY_LIMIT = 100;
+
+/** v3.2–v3.4 per-fingerprint record key (read-only since v3.5.0). */
 export function buildDecisionKey(issueKey, evidenceFingerprint) {
   return `decision:${issueKey}:${String(evidenceFingerprint || '').trim()}`;
 }
 
+/** v3.4 latest-decision pointer (read-only since v3.5.0). */
 export function buildLatestDecisionKey(issueKey) {
   return `latest-decision:${issueKey}`;
 }
 
+/** v3.5+ append-only decision log slot; one record per sequence number. */
+export function buildDecisionLogKey(issueKey, seq) {
+  return `decision:${issueKey}:log-${String(seq).padStart(6, '0')}`;
+}
+
+/** v3.5+ PII-free head pointer `{ seq, entryId, updatedAt }`. */
+export function buildDecisionHeadKey(issueKey) {
+  return `decision-head:${issueKey}`;
+}
+
+function isDecisionLogKey(key) {
+  return /:log-\d{6,}$/.test(String(key || ''));
+}
+
 /**
- * Strongly-consistent pointer sync for the issue's latest decision (`latest-decision:<issueKey>`)
- * plus fingerprint tracking (`decision-index:<issueKey>`). Called on BOTH fresh writes AND
- * idempotent replays so a 503 after `FAIL_IF_EXISTS` ALWAYS repairs the direct pointer before
- * returning success to the caller.
+ * Find the newest decision-log slot with strongly consistent direct reads only: start at the head
+ * pointer, then probe forward until a slot is empty. A head that lags behind (failed head write,
+ * 503 after commit) is therefore harmless. Throws on any read failure.
  */
-async function syncLatestDecisionPointer(issueKey, record) {
-  const latestKey = buildLatestDecisionKey(issueKey);
-  const existingLatest = await activeKvs.get(latestKey);
-  const shouldAdvanceLatest =
-    !existingLatest ||
-    existingLatest.entryId === record.entryId ||
-    String(record.approvedAt || '') >= String(existingLatest.approvedAt || '');
-  if (shouldAdvanceLatest) {
-    await activeKvs.set(latestKey, record);
+async function resolveDecisionLogTip(issueKey) {
+  const head = await activeKvs.get(buildDecisionHeadKey(issueKey));
+  let seq = Number(head?.seq || 0);
+  let tip = null;
+  if (seq > 0) {
+    tip = await activeKvs.get(buildDecisionLogKey(issueKey, seq));
+    if (!tip) {
+      throw new Error(`Decision log head for ${issueKey} points at a missing record (slot ${seq}).`);
+    }
   }
-  // Keep fingerprint index repaired for direct-key privacy cleanup across rounds
-  const idxKey = `decision-index:${issueKey}`;
-  const existingIdx = await activeKvs.get(idxKey);
-  const fps = Array.isArray(existingIdx?.fingerprints) ? [...existingIdx.fingerprints] : [];
-  if (record.approvedMemoFingerprint && !fps.includes(record.approvedMemoFingerprint)) {
-    fps.push(record.approvedMemoFingerprint);
-    await activeKvs.set(idxKey, { fingerprints: fps.slice(-100), updatedAt: new Date().toISOString() });
+  for (let probes = 0; ; probes += 1) {
+    if (probes >= DECISION_LOG_MAX_PROBE) {
+      throw new Error(`Decision log head for ${issueKey} is more than ${DECISION_LOG_MAX_PROBE} records behind.`);
+    }
+    const next = await activeKvs.get(buildDecisionLogKey(issueKey, seq + 1));
+    if (!next) break;
+    seq += 1;
+    tip = next;
   }
+  return { seq, tip };
+}
+
+/**
+ * Advance the head pointer (never backwards). Losing a race only leaves the head behind, which
+ * readers repair by probing forward.
+ */
+async function syncDecisionHead(issueKey, record) {
+  const seq = Number(record?.logSeq || 0);
+  if (!seq) return;
+  const headKey = buildDecisionHeadKey(issueKey);
+  const head = await activeKvs.get(headKey);
+  if (Number(head?.seq || 0) >= seq) return;
+  await activeKvs.set(headKey, {
+    schemaVersion: 1,
+    seq,
+    entryId: record.entryId,
+    updatedAt: new Date().toISOString()
+  });
 }
 
 /**
@@ -545,31 +578,240 @@ async function queryKvsByPrefix(prefix) {
   return results;
 }
 
+function normalizeDecisionRecord(raw, defaultTrust) {
+  if (!raw || !raw.decision) return null;
+  const entryId =
+    raw.entryId ||
+    (raw.approvedMemoFingerprint ? `dec-${String(raw.approvedMemoFingerprint).slice(0, 12)}` : null) ||
+    `legacy-${raw.approvedAt || 'unknown'}-${raw.decision}`;
+  const isPreV3Legacy =
+    Boolean(raw.migratedFromLegacy) || Boolean(raw.migratedFromLegacyKvs) || !raw.approvedMemoFingerprint;
+  return {
+    ...raw,
+    entryId,
+    trustLevel: isPreV3Legacy ? 'LEGACY_PRE_V3_KVS' : raw.trustLevel || defaultTrust
+  };
+}
+
 /**
- * SINGLE-ATOMIC-WRITE IMMUTABLE DECISION STORAGE:
- * Writes ONE record at `decision:<issueKey>:<evidenceFingerprint>` with a SINGLE
- * `kvs.set(key, record, { keyPolicy: 'FAIL_IF_EXISTS' })`.
- *
- * Guarantees (no locks, no polling, no multi-step choreography, no legacy overwrites):
- * - At most ONE decision record can EVER exist per `(issueKey, evidenceFingerprint)`.
- * - Concurrent duplicate calls, slow writes, or retries after transient 503 errors converge
- *   deterministically on the exact same single record (`idempotentReplay: true`) when `requestHash` matches.
- * - A different decision/rationale/signer for an already-decided evidence version is rejected
- *   (`alreadyDecidedForEvidence: true`), requiring new debrief evidence (new fingerprint) first.
- * - NEVER writes to, modifies, or deletes ANY legacy KVS key or legacy Jira issue property.
+ * Strictly READ-ONLY loader for one issue's decisions (docs/DECISION_MODEL.md §2, §7, §8).
+ * - Latest decision = highest decision-log slot, found with direct reads (head + forward probe).
+ * - Only when no log record exists: newest pre-v3.5 record (v3.2–v3.4 keys, then pre-v3 keys).
+ * - Any failed read that is needed to determine the latest decision -> `decisionReadStatus: 'UNAVAILABLE'`.
+ * Legacy Jira property decisions are returned separately as an unverified reference, never as history.
  */
-export async function recordImmutableDecision(issueKey, decisionData, { idempotencyKey = '' } = {}) {
+export async function loadIssueDecisions(
+  issueKey,
+  { includeHistory = true, includeLegacyProperty = true } = {}
+) {
+  const settle = (promise, fallback) =>
+    promise.then((value) => ({ ok: true, value })).catch((err) => ({ ok: false, error: err?.message || fallback }));
+
+  const [logRes, directRes, prefixRes, legacyPropRes] = await Promise.all([
+    settle(resolveDecisionLogTip(issueKey), 'KVS decision log read failed'),
+    settle(
+      Promise.all([
+        activeKvs.get(buildLatestDecisionKey(issueKey)),
+        activeKvs.get(`decision-index:${issueKey}`),
+        activeKvs.get(`approvalHistory:${issueKey}`),
+        activeKvs.get(`approval:${issueKey}`),
+        activeKvs.get(`legacy-approval-ref:${issueKey}`)
+      ]),
+      'KVS direct read failed'
+    ),
+    settle(
+      Promise.all([queryKvsByPrefix(`decision:${issueKey}:`), queryKvsByPrefix(`approval-entry:${issueKey}:`)]),
+      'KVS prefix query failed'
+    ),
+    includeLegacyProperty ? readJiraIssuePropertyWithStatus(issueKey, ISSUE_PROP_APPROVAL) : Promise.resolve(null)
+  ]);
+
+  let decisionReadError = null;
+  const noteError = (msg) => {
+    if (!decisionReadError) decisionReadError = msg;
+  };
+  if (!logRes.ok) noteError(`Could not verify the latest stored decision in Forge KVS (${logRes.error}).`);
+  if (!directRes.ok) noteError(`Could not verify stored decisions in Forge KVS (${directRes.error}).`);
+  const prefixQueryFailed = !prefixRes.ok;
+
+  const logSeq = logRes.ok ? logRes.value.seq : 0;
+  const logTip = logRes.ok ? normalizeDecisionRecord(logRes.value.tip, 'VERIFIED_ATOMIC_KVS') : null;
+
+  // Decision-log history: direct reads of the newest slots (strongly consistent, never the lagging query)
+  let logRecords = logTip ? [logTip] : [];
+  if (includeHistory && logSeq > 1) {
+    const firstSeq = Math.max(1, logSeq - DECISION_HISTORY_DISPLAY_LIMIT + 1);
+    const seqs = [];
+    for (let n = firstSeq; n < logSeq; n += 1) seqs.push(n);
+    try {
+      const older = await Promise.all(seqs.map((n) => activeKvs.get(buildDecisionLogKey(issueKey, n))));
+      logRecords = [...older.map((r) => normalizeDecisionRecord(r, 'VERIFIED_ATOMIC_KVS')).filter(Boolean), logTip];
+    } catch (err) {
+      noteError(`Could not read decision history (${err?.message || 'KVS error'}).`);
+    }
+  }
+
+  // Pre-v3.5 records (read-only)
+  const [v34Pointer, decisionIndex, legacyArray, legacySingle, legacyPreservedRef] = directRes.ok
+    ? directRes.value
+    : [null, null, null, null, null];
+  const [prefixDecisionItems, legacyV3Entries] = prefixRes.ok ? prefixRes.value : [[], []];
+  const v34Items = prefixDecisionItems.filter((item) => !isDecisionLogKey(item.key));
+
+  let indexedRecords = [];
+  if (directRes.ok) {
+    const queriedKeys = new Set(v34Items.map((item) => item.key));
+    const missingIndexedKeys = (Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : [])
+      .map((fp) => buildDecisionKey(issueKey, fp))
+      .filter((k) => !queriedKeys.has(k));
+    if (missingIndexedKeys.length > 0) {
+      try {
+        indexedRecords = await Promise.all(missingIndexedKeys.map((k) => activeKvs.get(k)));
+      } catch (err) {
+        noteError(`Could not read indexed decision record (${err?.message || 'KVS error'}).`);
+      }
+    }
+  }
+
+  const preLogById = new Map();
+  const addPreLog = (raw, defaultTrust) => {
+    const rec = normalizeDecisionRecord(raw, defaultTrust);
+    if (rec && !preLogById.has(rec.entryId)) preLogById.set(rec.entryId, rec);
+  };
+  if (Array.isArray(legacyArray)) {
+    for (const item of legacyArray) addPreLog(item, 'LEGACY_PRE_V3_KVS');
+  }
+  if (legacySingle && legacySingle.decision) {
+    const dup = [...preLogById.values()].some(
+      (e) =>
+        (legacySingle.entryId && e.entryId === legacySingle.entryId) ||
+        (e.approvedAt === legacySingle.approvedAt && e.decision === legacySingle.decision)
+    );
+    if (!dup) {
+      const hasFp = Boolean(legacySingle.approvedMemoFingerprint && legacySingle.entryId);
+      addPreLog(
+        hasFp ? legacySingle : { ...legacySingle, migratedFromLegacyKvs: true },
+        hasFp ? 'VERIFIED_KVS_AUDIT' : 'LEGACY_PRE_V3_KVS'
+      );
+    }
+  }
+  for (const item of legacyV3Entries) addPreLog(item.value, 'VERIFIED_KVS_AUDIT');
+  for (const item of v34Items) addPreLog(item.value, 'VERIFIED_ATOMIC_KVS');
+  for (const rec of indexedRecords) addPreLog(rec, 'VERIFIED_ATOMIC_KVS');
+  addPreLog(v34Pointer, 'VERIFIED_ATOMIC_KVS');
+
+  const preLogOrdered = orderDecisionHistory([...preLogById.values()]);
+  const latestDecision = logTip || (preLogOrdered.length > 0 ? preLogOrdered[preLogOrdered.length - 1] : null);
+
+  // Without log records the pre-log latest depends on the (lagging) prefix query: fail explicitly
+  // only when nothing at all could be found.
+  if (!logTip && prefixQueryFailed && !latestDecision) {
+    noteError(`Forge KVS decision query temporarily unavailable (${prefixRes.error}).`);
+  }
+  const decisionReadStatus = decisionReadError ? 'UNAVAILABLE' : 'OK';
+
+  const decisions = (includeHistory ? orderDecisionHistory([...preLogOrdered, ...logRecords]) : latestDecision ? [latestDecision] : [])
+    .map((entry, idx) => ({ ...entry, sequence: idx + 1 }));
+
+  // Read-only legacy Jira issue-property reference (503 is reported, never conflated with "not found")
+  let legacyUnverifiedApproval = null;
+  const legacyPropertyReadError =
+    legacyPropRes && !legacyPropRes.ok
+      ? legacyPropRes.error || `Jira property read failed (${legacyPropRes.status})`
+      : null;
+  if (legacyPreservedRef && legacyPreservedRef.decision) {
+    legacyUnverifiedApproval = legacyPreservedRef;
+  } else if (
+    legacyPropRes?.ok &&
+    legacyPropRes.found &&
+    legacyPropRes.value &&
+    legacyPropRes.value.decision &&
+    Number(legacyPropRes.value.schemaVersion || 0) < 2
+  ) {
+    const p = legacyPropRes.value;
+    legacyUnverifiedApproval = {
+      decision: String(p.decision),
+      approvedAt: p.approvedAt || null,
+      trustLevel: 'UNVERIFIED_LEGACY_REFERENCE',
+      source: 'legacy-v2-jira-property-readonly',
+      hasLegacyReviewerMetadata: Boolean(p.reviewerName || p.reviewerAccountId),
+      hasLegacyRationale: Boolean(p.rationale)
+    };
+  }
+
+  return {
+    latestDecision: decisionReadStatus === 'OK' ? latestDecision : null,
+    decisions: decisionReadStatus === 'OK' ? decisions : [],
+    historyCount: decisionReadStatus === 'OK' ? preLogOrdered.length + logSeq : null,
+    logSeq,
+    legacyUnverifiedApproval,
+    legacyPropertyReadError,
+    decisionReadStatus,
+    decisionReadError
+  };
+}
+
+/**
+ * Append one human decision to the issue's decision log (docs/DECISION_MODEL.md §6).
+ * - Reads the latest decision first (strongly consistent); refuses to write when it cannot.
+ * - Same request as the latest record (same approver, decision, rationale, fingerprint, acknowledgement)
+ *   -> idempotent replay of that record.
+ * - `expectedLatestDecisionId` (when provided) must still be the latest decision.
+ * - The latest decision already bound to this fingerprint -> `alreadyDecidedForEvidence`.
+ * - Slot `latest + 1` is claimed with a single `FAIL_IF_EXISTS` write; a lost race is re-read and
+ *   classified (replay / already decided / concurrent decision).
+ * NEVER writes to, modifies, or deletes any legacy KVS key or legacy Jira issue property.
+ */
+export async function recordImmutableDecision(
+  issueKey,
+  decisionData,
+  { idempotencyKey = '', expectedLatestDecisionId = undefined } = {}
+) {
   const fp = String(decisionData?.approvedMemoFingerprint || '').trim();
   if (!fp) {
     throw new Error('approvedMemoFingerprint is required to record an immutable decision.');
   }
-
-  const decisionKey = buildDecisionKey(issueKey, fp);
   const requestHash = computeDecisionRequestHash(decisionData);
-  const normalizedIdem = String(idempotencyKey || '').trim() || `fp-${fp.slice(0, 16)}`;
+  const replay = (record) => ({ ok: true, approval: record, idempotentReplay: true, alreadyDecidedForEvidence: false });
+  const alreadyDecided = (record) => ({
+    ok: false,
+    approval: record,
+    idempotentReplay: false,
+    alreadyDecidedForEvidence: true,
+    error: `A human decision (${String(record?.decision || '').replace(/_/g, ' ')}) is already recorded for this exact evidence version. Update the JD criteria or add new interview feedback in Jira before recording another decision.`
+  });
 
-  const candidateRecord = {
-    schemaVersion: 4,
+  const state = await loadIssueDecisions(issueKey, { includeHistory: false, includeLegacyProperty: false });
+  if (state.decisionReadStatus !== 'OK') {
+    return {
+      ok: false,
+      decisionStatusUnavailable: true,
+      error: `Nothing was recorded: the latest stored decision could not be verified (${state.decisionReadError || 'storage unavailable'}). Retry shortly.`
+    };
+  }
+  const latest = state.latestDecision;
+
+  if (latest && latest.requestHash === requestHash) {
+    await syncDecisionHead(issueKey, latest).catch(() => {});
+    return replay(latest);
+  }
+  if (expectedLatestDecisionId !== undefined && (latest?.entryId || null) !== (expectedLatestDecisionId || null)) {
+    return {
+      ok: false,
+      approval: latest,
+      staleDecisionView: true,
+      error: `A newer decision (${String(latest?.decision || 'none').replace(/_/g, ' ')}) was recorded after you loaded this page. Reload and review it before recording another decision.`
+    };
+  }
+  if (latest && !isUnboundDecision(latest) && latest.approvedMemoFingerprint === fp) {
+    return alreadyDecided(latest);
+  }
+
+  const seq = state.logSeq + 1;
+  const slotKey = buildDecisionLogKey(issueKey, seq);
+  const record = {
+    schemaVersion: 5,
+    logSeq: seq,
     entryId: `dec-${fp.slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`,
     issueKey,
     decision: decisionData.decision,
@@ -583,247 +825,41 @@ export async function recordImmutableDecision(issueKey, decisionData, { idempote
     approvedCommentCount: Number(decisionData.approvedCommentCount || 0),
     unresolvedFlagsAtApproval: decisionData.unresolvedFlagsAtApproval || null,
     flagsExplicitlyAcknowledged: Boolean(decisionData.flagsExplicitlyAcknowledged),
-    idempotencyKey: normalizedIdem,
+    idempotencyKey: String(idempotencyKey || '').trim() || `fp-${fp.slice(0, 16)}`,
     requestHash,
     trustLevel: 'VERIFIED_ATOMIC_KVS'
   };
 
   try {
-    await activeKvs.set(decisionKey, candidateRecord, { keyPolicy: 'FAIL_IF_EXISTS' });
-    // Strongly-consistent latest-decision pointer & index sync (throws on transient failure so
-    // caller retries and repairs via the idempotentReplay branch below — never leaves silent orphans!)
-    await syncLatestDecisionPointer(issueKey, candidateRecord);
-    return {
-      ok: true,
-      approval: candidateRecord,
-      idempotentReplay: false,
-      alreadyDecidedForEvidence: false
-    };
+    await activeKvs.set(slotKey, record, { keyPolicy: 'FAIL_IF_EXISTS' });
   } catch (err) {
     if (!isKeyExistsConflict(err)) {
       throw err;
     }
-    // Strongly consistent direct read of the winning single atomic record
-    const existing = await activeKvs.get(decisionKey);
+    const existing = normalizeDecisionRecord(await activeKvs.get(slotKey), 'VERIFIED_ATOMIC_KVS');
     if (!existing) {
-      throw new Error(`Conditional write conflict on ${decisionKey}, but existing record could not be read.`);
+      throw new Error(`Conditional write conflict on ${slotKey}, but the existing record could not be read.`);
     }
     if (existing.requestHash === requestHash) {
-      // Repair strongly-consistent latest-decision pointer & index in case prior call failed after FAIL_IF_EXISTS
-      await syncLatestDecisionPointer(issueKey, existing);
-      return {
-        ok: true,
-        approval: existing,
-        idempotentReplay: true,
-        alreadyDecidedForEvidence: false
-      };
+      await syncDecisionHead(issueKey, existing).catch(() => {});
+      return replay(existing);
+    }
+    if (existing.approvedMemoFingerprint === fp) {
+      return alreadyDecided(existing);
     }
     return {
       ok: false,
       approval: existing,
-      idempotentReplay: false,
-      alreadyDecidedForEvidence: true,
-      error: `A human decision (${String(existing.decision || '').replace(/_/g, ' ')}) is already recorded for this exact evidence version. Update the JD criteria or add new interview feedback in Jira before recording another decision.`
-    };
-  }
-}
-
-/**
- * Strictly READ-ONLY loader centered on strongly-consistent direct KVS keys:
- * 1. Direct O(1) `decision:<issueKey>:<liveEvidenceFingerprint>`
- * 2. Direct O(1) `latest-decision:<issueKey>` (strongly consistent latest human decision!)
- * 3. Direct O(1) `decision-index:<issueKey>` + read-only legacy KVS keys (`approval:`, `approvalHistory:`, `legacy-approval-ref:`)
- * 4. Optional prefix scan fallback + read-only legacy Jira property (`interview-loop-approval`)
- *
- * FAIL-EXPLICIT: if a direct KVS read throws an error (outage/503), returns
- * `decisionReadStatus: 'UNAVAILABLE'` + `decisionReadError` instead of silently showing 0 decisions!
- * NEVER mutates or deletes any legacy record.
- */
-export async function loadIssueDecisions(issueKey, { liveEvidenceFingerprint = null } = {}) {
-  let directCurrent = null;
-  let directLatest = null;
-  let decisionIndex = null;
-  let legacyArray = null;
-  let legacySingle = null;
-  let legacyPreservedRef = null;
-  let v4Entries = [];
-  let legacyV3Entries = [];
-  let decisionReadError = null;
-  let prefixQueryFailed = false;
-
-  const [directReadsRes, prefixReadsRes, legacyPropRes] = await Promise.all([
-    Promise.all([
-      liveEvidenceFingerprint
-        ? activeKvs.get(buildDecisionKey(issueKey, liveEvidenceFingerprint))
-        : Promise.resolve(null),
-      activeKvs.get(buildLatestDecisionKey(issueKey)),
-      activeKvs.get(`decision-index:${issueKey}`),
-      activeKvs.get(`approvalHistory:${issueKey}`),
-      activeKvs.get(`approval:${issueKey}`),
-      activeKvs.get(`legacy-approval-ref:${issueKey}`)
-    ])
-      .then((values) => ({ ok: true, values }))
-      .catch((err) => ({ ok: false, error: err?.message || 'KVS direct read failed' })),
-    Promise.all([
-      queryKvsByPrefix(`decision:${issueKey}:`),
-      queryKvsByPrefix(`approval-entry:${issueKey}:`)
-    ])
-      .then((values) => ({ ok: true, values }))
-      .catch((err) => ({ ok: false, error: err?.message || 'KVS prefix query failed' })),
-    readJiraIssuePropertyWithStatus(issueKey, ISSUE_PROP_APPROVAL)
-  ]);
-
-  if (!directReadsRes.ok) {
-    decisionReadError = `Could not verify stored decision in Forge KVS (${directReadsRes.error}).`;
-  } else {
-    [directCurrent, directLatest, decisionIndex, legacyArray, legacySingle, legacyPreservedRef] =
-      directReadsRes.values;
-  }
-
-  if (!prefixReadsRes.ok) {
-    prefixQueryFailed = true;
-    if (!decisionReadError) {
-      decisionReadError = `Forge KVS decision query temporarily unavailable (${prefixReadsRes.error}).`;
-    }
-  } else {
-    [v4Entries, legacyV3Entries] = prefixReadsRes.values;
-  }
-
-  // Strongly consistent direct reads for any indexed fingerprints missing from an eventually consistent query()
-  let directIndexedRecords = [];
-  if (directReadsRes.ok) {
-    const queriedKeys = new Set(v4Entries.map((item) => item.key));
-    const indexedFps = Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : [];
-    const skipKeys = new Set([
-      liveEvidenceFingerprint ? buildDecisionKey(issueKey, liveEvidenceFingerprint) : '',
-      directLatest?.approvedMemoFingerprint ? buildDecisionKey(issueKey, directLatest.approvedMemoFingerprint) : ''
-    ]);
-    const missingIndexedKeys = indexedFps
-      .map((fp) => buildDecisionKey(issueKey, fp))
-      .filter((k) => !queriedKeys.has(k) && !skipKeys.has(k));
-    if (missingIndexedKeys.length > 0) {
-      try {
-        directIndexedRecords = await Promise.all(missingIndexedKeys.map((k) => activeKvs.get(k)));
-      } catch (err) {
-        if (!decisionReadError) {
-          decisionReadError = `Could not read indexed decision record (${err?.message || 'KVS error'}).`;
-        }
-      }
-    }
-  }
-
-  const byId = new Map();
-  const addRecord = (raw, defaultTrust) => {
-    if (!raw || !raw.decision) return;
-    const entryId =
-      raw.entryId ||
-      (raw.approvedMemoFingerprint ? `dec-${String(raw.approvedMemoFingerprint).slice(0, 12)}` : null) ||
-      `legacy-${raw.approvedAt || 'unknown'}-${raw.decision}`;
-    if (byId.has(entryId)) return;
-    const isPreV3Legacy =
-      Boolean(raw.migratedFromLegacy) ||
-      Boolean(raw.migratedFromLegacyKvs) ||
-      !raw.approvedMemoFingerprint;
-    const trustLevel = isPreV3Legacy
-      ? 'LEGACY_PRE_V3_KVS'
-      : raw.trustLevel || defaultTrust;
-    byId.set(entryId, {
-      ...raw,
-      entryId,
-      trustLevel
-    });
-  };
-
-  if (Array.isArray(legacyArray)) {
-    for (const item of legacyArray) addRecord(item, 'LEGACY_PRE_V3_KVS');
-  }
-  if (legacySingle && legacySingle.decision) {
-    const dup = [...byId.values()].some(
-      (e) =>
-        (legacySingle.entryId && e.entryId === legacySingle.entryId) ||
-        (e.approvedAt === legacySingle.approvedAt && e.decision === legacySingle.decision)
-    );
-    if (!dup) {
-      const hasFp = Boolean(legacySingle.approvedMemoFingerprint && legacySingle.entryId);
-      addRecord(
-        hasFp ? legacySingle : { ...legacySingle, migratedFromLegacyKvs: true },
-        hasFp ? 'VERIFIED_KVS_AUDIT' : 'LEGACY_PRE_V3_KVS'
-      );
-    }
-  }
-  for (const item of legacyV3Entries) {
-    addRecord(item.value, 'VERIFIED_KVS_AUDIT');
-  }
-  for (const item of v4Entries) {
-    addRecord(item.value, 'VERIFIED_ATOMIC_KVS');
-  }
-  for (const rec of directIndexedRecords) {
-    if (rec && rec.decision) {
-      addRecord(rec, 'VERIFIED_ATOMIC_KVS');
-    }
-  }
-  if (directLatest && directLatest.decision) {
-    addRecord(directLatest, 'VERIFIED_ATOMIC_KVS');
-  }
-  if (directCurrent && directCurrent.decision) {
-    addRecord(directCurrent, 'VERIFIED_ATOMIC_KVS');
-  }
-
-  const decisions = [...byId.values()]
-    .sort((a, b) => String(a.approvedAt || '').localeCompare(String(b.approvedAt || '')))
-    .map((entry, idx) => ({ ...entry, sequence: idx + 1 }));
-
-  // Current decision for the exact live evidence fingerprint (strongly consistent O(1) lookup first)
-  const currentDecision =
-    (directCurrent && directCurrent.decision ? decisions.find((d) => d.entryId === directCurrent.entryId) || directCurrent : null) ||
-    (liveEvidenceFingerprint
-      ? [...decisions]
-          .reverse()
-          .find(
-            (d) =>
-              d.approvedMemoFingerprint === liveEvidenceFingerprint &&
-              d.trustLevel !== 'UNVERIFIED_LEGACY_REFERENCE'
-          ) || null
-      : null);
-
-  const latestDecision =
-    currentDecision ||
-    (directLatest && directLatest.decision ? decisions.find((d) => d.entryId === directLatest.entryId) || directLatest : null) ||
-    (decisions.length > 0 ? decisions[decisions.length - 1] : null);
-
-  // If direct reads failed OR prefix query failed while no direct decision was found, mark UNAVAILABLE!
-  const decisionReadStatus =
-    !directReadsRes.ok || (prefixQueryFailed && !latestDecision) ? 'UNAVAILABLE' : 'OK';
-
-  // Read-only legacy Jira issue-property reference (NEVER conflates 503 error with not-found,
-  // and ALWAYS surfaces legacyPropertyReadError even when legacyPreservedRef also exists!)
-  let legacyUnverifiedApproval = null;
-  const legacyPropertyReadError = !legacyPropRes.ok
-    ? legacyPropRes.error || `Jira property read failed (${legacyPropRes.status})`
-    : null;
-  if (legacyPreservedRef && legacyPreservedRef.decision) {
-    legacyUnverifiedApproval = legacyPreservedRef;
-  } else if (legacyPropRes.ok && legacyPropRes.found && legacyPropRes.value && legacyPropRes.value.decision && Number(legacyPropRes.value.schemaVersion || 0) < 2) {
-    const p = legacyPropRes.value;
-    legacyUnverifiedApproval = {
-      decision: String(p.decision),
-      approvedAt: p.approvedAt || null,
-      trustLevel: 'UNVERIFIED_LEGACY_REFERENCE',
-      source: 'legacy-v2-jira-property-readonly',
-      hasLegacyReviewerMetadata: Boolean(p.reviewerName || p.reviewerAccountId),
-      hasLegacyRationale: Boolean(p.rationale)
+      concurrentDecisionRecorded: true,
+      error: 'Another human decision was recorded at the same moment. Reload and review it before recording another decision.'
     };
   }
 
-  return {
-    currentDecision,
-    latestDecision,
-    decisions,
-    legacyUnverifiedApproval,
-    legacyPropertyReadError,
-    decisionReadStatus,
-    decisionReadError: decisionReadStatus === 'UNAVAILABLE' ? decisionReadError : null
-  };
+  // The record is durable now; a failed head write only delays the pointer (readers probe forward).
+  await syncDecisionHead(issueKey, record).catch((err) => {
+    console.warn('[decision:head-sync-deferred]', JSON.stringify({ issueKey, status: err?.status || 0 }));
+  });
+  return { ok: true, approval: record, idempotentReplay: false, alreadyDecidedForEvidence: false };
 }
 
 /**
@@ -846,12 +882,14 @@ export async function loadLegacyUnverifiedApproval(issueKey) {
 
 /**
  * Project-Admin privacy cleanup & account anonymization helper (zero new scopes):
- * - Replaces `targetAccountId` with `'ERASED_USER'` and deletes any legacy cached `reviewerName`
- *   across BOTH prefix-queried keys AND strongly consistent direct keys (`decision-index:<issueKey>`,
- *   `memo-meta:<issueKey>`, `knownFingerprints`) so delayed KVS queries never miss recent writes.
- * - Optionally purges pre-v3 legacy cached `memo:<issueKey>` (which could contain old quotes/names).
- * - Reports explicit counts (`anonymizedRecordCount`, `legacyMemoPurged`, `directKeysChecked`)
- *   plus eventual-consistency notice so 0 matches is never confused with guaranteed completeness.
+ * - Replaces `targetAccountId` with `'ERASED_USER'` (and drops legacy cached `reviewerName`) in every
+ *   decision record of the issue: decision-log slots (direct reads), v3.2–v3.4 records (direct keys +
+ *   prefix scan), and pre-v3 keys.
+ * - Removes any email address (ASCII or internationalized) still present in stored rationales,
+ *   including copies written by versions with narrower redaction.
+ * - Rewrites pre-v3.5 interviewer-task ids that were derived from custom competency titles.
+ * - Optionally purges pre-v3 cached `memo:<issueKey>`.
+ * - Any KVS error -> `ok: false`, `FAILED_UNAVAILABLE` (never reports success on partial reads).
  */
 export async function anonymizeApproverAccountInIssueDecisions(
   issueKey,
@@ -860,25 +898,40 @@ export async function anonymizeApproverAccountInIssueDecisions(
 ) {
   const target = String(targetAccountId || '').trim();
   const now = new Date().toISOString();
-  let updatedCount = 0;
   let legacyMemoPurged = false;
   let directKeysChecked = 0;
+  let legacyTaskIdsNormalized = 0;
+  const anonymizedDecisions = new Set();
+  const scrubbedDecisions = new Set();
 
   const sanitizeRecord = (rec) => {
-    if (!rec || typeof rec !== 'object' || !target) return { changed: false, value: rec };
-    const matches = rec.approverAccountId === target || rec.reviewerAccountId === target;
-    if (!matches) return { changed: false, value: rec };
-    const next = { ...rec, accountAnonymizedAt: now };
-    if (next.approverAccountId === target) next.approverAccountId = 'ERASED_USER';
-    if (next.reviewerAccountId === target) next.reviewerAccountId = 'ERASED_USER';
-    if ('reviewerName' in next) delete next.reviewerName;
-    return { changed: true, value: next };
+    if (!rec || typeof rec !== 'object') return { changed: false, accountChanged: false, value: rec };
+    let next = rec;
+    let accountChanged = false;
+    if (target && (rec.approverAccountId === target || rec.reviewerAccountId === target)) {
+      next = { ...next, accountAnonymizedAt: now };
+      if (next.approverAccountId === target) next.approverAccountId = 'ERASED_USER';
+      if (next.reviewerAccountId === target) next.reviewerAccountId = 'ERASED_USER';
+      if ('reviewerName' in next) delete next.reviewerName;
+      accountChanged = true;
+    }
+    let emailScrubbed = false;
+    if (typeof next.rationale === 'string') {
+      const scrubbed = redactEmailAddresses(next.rationale);
+      if (scrubbed !== next.rationale) {
+        next = { ...next, rationale: scrubbed };
+        emailScrubbed = true;
+      }
+    }
+    return { changed: accountChanged || emailScrubbed, accountChanged, emailScrubbed, value: next };
   };
+  const decisionIdentity = (rec) =>
+    rec?.entryId || rec?.approvedMemoFingerprint || `${rec?.approvedAt || ''}|${rec?.decision || ''}`;
 
   try {
-    // 1. Check strongly-consistent direct keys FIRST (`latest-decision:`, `decision-index:`, `memo-meta:`)
-    //    AND prefix scans (`decision:`, `approval-entry:`). Any KVS error aborts fail-explicitly!
-    const [latestDecision, decisionIndex, memoMeta, v4Items, v3Items] = await Promise.all([
+    // 1. Collect every decision-bearing key: log slots + head-free direct v3.4 keys + prefix scans
+    const [logTip, v34Pointer, decisionIndex, memoMeta, prefixItems, v3Items] = await Promise.all([
+      resolveDecisionLogTip(issueKey),
       activeKvs.get(buildLatestDecisionKey(issueKey)),
       activeKvs.get(`decision-index:${issueKey}`),
       activeKvs.get(`memo-meta:${issueKey}`),
@@ -886,65 +939,43 @@ export async function anonymizeApproverAccountInIssueDecisions(
       queryKvsByPrefix(`approval-entry:${issueKey}:`)
     ]);
 
-    const seenKeys = new Set();
-    const countedFingerprints = new Set();
-
-    // Anonymize strongly-consistent latest-decision pointer if it matches
-    if (latestDecision) {
-      directKeysChecked += 1;
-      const latestRes = sanitizeRecord(latestDecision);
-      if (latestRes.changed) {
-        await activeKvs.set(buildLatestDecisionKey(issueKey), latestRes.value);
-        if (latestDecision.approvedMemoFingerprint) {
-          countedFingerprints.add(latestDecision.approvedMemoFingerprint);
-        }
-        updatedCount += 1;
+    const entries = new Map();
+    for (const item of [...prefixItems, ...v3Items]) entries.set(item.key, item.value);
+    for (let n = 1; n <= logTip.seq; n += 1) {
+      const key = buildDecisionLogKey(issueKey, n);
+      if (!entries.has(key)) {
+        directKeysChecked += 1;
+        entries.set(key, await activeKvs.get(key));
       }
     }
-
-    for (const item of [...v4Items, ...v3Items]) {
-      seenKeys.add(item.key);
-      const res = sanitizeRecord(item.value);
-      if (res.changed) {
-        await activeKvs.set(item.key, res.value);
-        const fp = item.value?.approvedMemoFingerprint;
-        if (!fp || !countedFingerprints.has(fp)) {
-          if (fp) countedFingerprints.add(fp);
-          updatedCount += 1;
-        }
-      }
-    }
-
-    // Strongly consistent direct check of latest, indexed, and known fingerprints (beats kvs.query() lag!)
     const directFps = new Set([
-      ...(latestDecision?.approvedMemoFingerprint ? [latestDecision.approvedMemoFingerprint] : []),
+      ...(v34Pointer?.approvedMemoFingerprint ? [v34Pointer.approvedMemoFingerprint] : []),
       ...(Array.isArray(decisionIndex?.fingerprints) ? decisionIndex.fingerprints : []),
       ...(Array.isArray(knownFingerprints) ? knownFingerprints : []),
       ...(memoMeta?.evidenceFingerprint ? [memoMeta.evidenceFingerprint] : [])
     ]);
     for (const fp of directFps) {
-      const k = buildDecisionKey(issueKey, fp);
-      if (seenKeys.has(k)) continue;
-      directKeysChecked += 1;
-      const directVal = await activeKvs.get(k);
-      const res = sanitizeRecord(directVal);
-      if (res.changed) {
-        await activeKvs.set(k, res.value);
-        if (!countedFingerprints.has(fp)) {
-          countedFingerprints.add(fp);
-          updatedCount += 1;
-        }
+      const key = buildDecisionKey(issueKey, fp);
+      if (!entries.has(key)) {
+        directKeysChecked += 1;
+        entries.set(key, await activeKvs.get(key));
       }
     }
+    if (v34Pointer) {
+      directKeysChecked += 1;
+      entries.set(buildLatestDecisionKey(issueKey), v34Pointer);
+    }
+    entries.set(`approval:${issueKey}`, await activeKvs.get(`approval:${issueKey}`));
 
-    // 2. Legacy KVS decision keys (`approval:<issueKey>`, `approvalHistory:<issueKey>`)
-    const legacySingle = await activeKvs.get(`approval:${issueKey}`);
-    const singleRes = sanitizeRecord(legacySingle);
-    if (singleRes.changed) {
-      await activeKvs.set(`approval:${issueKey}`, singleRes.value);
-      updatedCount += 1;
+    for (const [key, value] of entries) {
+      const res = sanitizeRecord(value);
+      if (!res.changed) continue;
+      await activeKvs.set(key, res.value);
+      if (res.accountChanged) anonymizedDecisions.add(decisionIdentity(value));
+      if (res.emailScrubbed) scrubbedDecisions.add(decisionIdentity(value));
     }
 
+    // 2. Legacy pre-v3 history array
     const legacyArr = await activeKvs.get(`approvalHistory:${issueKey}`);
     if (Array.isArray(legacyArr)) {
       let arrChanged = false;
@@ -952,7 +983,8 @@ export async function anonymizeApproverAccountInIssueDecisions(
         const r = sanitizeRecord(entry);
         if (r.changed) {
           arrChanged = true;
-          updatedCount += 1;
+          if (r.accountChanged) anonymizedDecisions.add(decisionIdentity(entry));
+          if (r.emailScrubbed) scrubbedDecisions.add(decisionIdentity(entry));
         }
         return r.value;
       });
@@ -961,7 +993,21 @@ export async function anonymizeApproverAccountInIssueDecisions(
       }
     }
 
-    // 3. Purge pre-v3 legacy cached `memo:<issueKey>` (old full-text quotes/interviewer names)
+    // 3. Pre-v3.5 interviewer-task ids derived from custom competency titles -> title-free ids
+    const taskRecords = await activeKvs.get(`subtasks:${issueKey}`);
+    if (Array.isArray(taskRecords)) {
+      const nextTasks = taskRecords.map((r) => {
+        const id = String(r?.competencyId || '');
+        if (!id.startsWith('custom-') || /^custom-[0-9a-f]{8}$/.test(id) || /^custom-legacy-[0-9a-f]{8}$/.test(id)) return r;
+        legacyTaskIdsNormalized += 1;
+        return { ...r, competencyId: `custom-legacy-${customCompetencyId(id).slice(7)}` };
+      });
+      if (legacyTaskIdsNormalized > 0) {
+        await activeKvs.set(`subtasks:${issueKey}`, nextTasks);
+      }
+    }
+
+    // 4. Purge pre-v3 legacy cached `memo:<issueKey>` (old full-text quotes/interviewer names)
     if (purgeLegacyMemo) {
       const legacyMemo = await activeKvs.get(`memo:${issueKey}`);
       if (legacyMemo) {
@@ -974,19 +1020,24 @@ export async function anonymizeApproverAccountInIssueDecisions(
       }
     }
 
-    const matchedAnyRecord = updatedCount > 0 || legacyMemoPurged;
+    const anonymizedRecordCount = anonymizedDecisions.size;
+    const rationaleEmailsScrubbed = scrubbedDecisions.size;
+    const matchedAnyRecord =
+      anonymizedRecordCount > 0 || rationaleEmailsScrubbed > 0 || legacyMemoPurged || legacyTaskIdsNormalized > 0;
     return {
       ok: true,
       issueKey,
       targetAccountId: target || null,
-      anonymizedRecordCount: updatedCount,
+      anonymizedRecordCount,
+      rationaleEmailsScrubbed,
+      legacyTaskIdsNormalized,
       legacyMemoPurged,
       directKeysChecked,
       matchedAnyRecord,
       verificationStatus: matchedAnyRecord ? 'CLEANED' : 'NO_MATCH_RECHECK_IF_RECENT',
       consistencyNote: matchedAnyRecord
-        ? 'Verified and updated matching direct and scanned KVS records.'
-        : 'No matching records found on direct keys; because KVS prefix indexes can lag briefly after writes, re-verify later if a decision was just recorded.'
+        ? 'Verified and updated matching decision-log, direct and scanned KVS records.'
+        : 'No matching records found in the decision log or direct keys; older pre-v3.5 records are also located by a prefix index that can lag briefly after writes, so re-verify later if one was just written.'
     };
   } catch (err) {
     // FAIL-EXPLICIT: NEVER report 0 records / success when KVS read or write fails!

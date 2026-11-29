@@ -11,6 +11,7 @@
  */
 
 import crypto from 'node:crypto';
+import { computeCustomCompetencyRef } from './kitEngine.js';
 
 export const MEMO_COMMENT_MARKER = '[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]';
 export const CONFLUENCE_PUBLISH_COMMENT_MARKER = '[INTERVIEW LOOP KIT — CONFLUENCE PUBLISHED]';
@@ -205,19 +206,37 @@ function hasObservableEvidence(sentence) {
   return actionSignal && body.length >= 38;
 }
 
+const COMPETENCY_REF_RE = /\b(CC-[0-9A-F]{8})\b/i;
+
 /**
  * Match a block or line of feedback to one of the kit's competencies.
- * Supports stable anonymized references ("Custom Competency #N", "Competency #N") used by
- * Jira sub-tasks / fallback Tasks and structured feedback so Confluence custom JD titles
- * never need to be copied into Jira comments to score accurately.
+ * Order matters:
+ * 1. A stable reference token ("[CC-1A2B3C4D]") written by structured feedback and interviewer
+ *    tasks decides the competency regardless of JD row order or title. Unknown token -> unresolved.
+ * 2. Number-only references ("Custom Competency #N", "Competency #N") are used only while position N
+ *    has never pointed at a different competency (kit.ambiguousCompetencyNumbers) -> else unresolved.
+ * 3. Otherwise competency name / keyword matching.
+ * Returns a competency, `{ unresolvedReference }`, or null.
  */
-function matchCompetency(text, competencies) {
+function matchCompetency(text, competencies, ambiguousNumbers = new Set()) {
   const lower = String(text || '').toLowerCase();
 
-  // 1. Direct stable reference match: "Custom Competency #N" (strictly prefers custom competencies)
+  const stableRefMatch = String(text || '').match(COMPETENCY_REF_RE);
+  if (stableRefMatch) {
+    const ref = stableRefMatch[1].toUpperCase();
+    const byRef = competencies.find(
+      (c) => Boolean(c.isCustom) && (c.stableRef || computeCustomCompetencyRef(c.name)) === ref
+    );
+    return byRef || { unresolvedReference: ref };
+  }
+
+  // 1. Number-only stable reference: "Custom Competency #N" (strictly prefers custom competencies)
   const customRefMatch = lower.match(/\bcustom\s+competency\s*#\s*(\d+)\b/i);
   if (customRefMatch) {
     const targetNum = Number(customRefMatch[1]);
+    if (ambiguousNumbers.has(targetNum)) {
+      return { unresolvedReference: `Custom Competency #${targetNum}` };
+    }
     const exactOrderCustom = competencies.find(
       (c, idx) => Boolean(c.isCustom) && Number(c.order || idx + 1) === targetNum
     );
@@ -232,6 +251,9 @@ function matchCompetency(text, competencies) {
   const genericRefMatch = lower.match(/\bcompetency\s*#\s*(\d+)\b/i);
   if (genericRefMatch) {
     const targetNum = Number(genericRefMatch[1]);
+    if (ambiguousNumbers.has(targetNum)) {
+      return { unresolvedReference: `Competency #${targetNum}` };
+    }
     const exactOrder = competencies.find((c, idx) => Number(c.order || idx + 1) === targetNum);
     if (exactOrder) return exactOrder;
   }
@@ -287,24 +309,24 @@ function extractScoreFromLine(line) {
 }
 
 /**
- * Extract interviewer name if explicitly specified inside a seeded/structured comment
- * (e.g., "Interviewer: Dr. Maya Chen (Clinical Lead)"), falling back to Jira comment author.
+ * Identify the interviewer behind a comment. The verified Jira author account is the identity;
+ * an explicit "Interviewer: <name>" label refines it (one demo account can post several labelled
+ * panelists) but never merges two accounts that share a display name.
  */
 function resolveInterviewerIdentity(comment) {
   const body = String(comment.bodyText || '');
+  const accountKey = comment.authorAccountId ? `acct:${String(comment.authorAccountId).toLowerCase()}` : null;
   const m = body.match(/^\s*Interviewer\s*:\s*([^\r\n]+)/im);
   if (m && m[1].trim()) {
     const label = m[1].trim();
+    const labelKey = `label:${label.toLowerCase()}`;
     return {
       label,
-      dedupeKey: `label:${label.toLowerCase()}`
+      dedupeKey: accountKey ? `${accountKey}|${labelKey}` : labelKey
     };
   }
   const label = comment.authorName || 'Interviewer';
-  const dedupeKey = comment.authorAccountId
-    ? `acct:${String(comment.authorAccountId).toLowerCase()}`
-    : `name:${label.toLowerCase()}`;
-  return { label, dedupeKey };
+  return { label, dedupeKey: accountKey || `name:${label.toLowerCase()}` };
 }
 
 /**
@@ -322,6 +344,9 @@ export function analyzeInterviewerFeedback({
   liveSourceContentHash = null
 }) {
   const competencies = kit?.competencies || [];
+  const ambiguousNumbers = new Set(
+    (Array.isArray(kit?.ambiguousCompetencyNumbers) ? kit.ambiguousCompetencyNumbers : []).map(Number)
+  );
 
   const nonAppComments = comments.filter((c) => {
     const txt = String(c.bodyText || '').trim();
@@ -346,6 +371,7 @@ export function analyzeInterviewerFeedback({
 
   const vagueJudgementFlags = [];
   const biasRiskFlags = [];
+  const unresolvedCompetencyReferences = [];
   const interviewers = new Set();
 
   for (const comment of feedbackComments) {
@@ -363,13 +389,22 @@ export function analyzeInterviewerFeedback({
       }
 
       // Detect if this line switches the active competency
-      const matchedComp = matchCompetency(line, competencies);
-      if (matchedComp) {
+      const matchedComp = matchCompetency(line, competencies, ambiguousNumbers);
+      // Extract 1-4 score if present on this line
+      const score = extractScoreFromLine(line);
+      if (matchedComp?.unresolvedReference) {
+        // Never attribute a score to a competency the reference cannot be confirmed for
+        activeCompetency = null;
+        unresolvedCompetencyReferences.push({
+          interviewer,
+          commentId: comment.id || 'unknown',
+          reference: matchedComp.unresolvedReference,
+          score
+        });
+      } else if (matchedComp) {
         activeCompetency = matchedComp;
       }
 
-      // Extract 1-4 score if present on this line
-      const score = extractScoreFromLine(line);
       if (score !== null && activeCompetency) {
         const bucket = evidenceByComp.get(activeCompetency.id);
         // Prevent duplicate score for same interviewer & competency in same comment
@@ -562,6 +597,12 @@ export function analyzeInterviewerFeedback({
   const scoredCompetencyCount = evidenceTable.filter((r) => r.scoreCount > 0).length;
   const totalObservableEvidence = evidenceTable.reduce((sum, r) => sum + r.observableEvidence.length, 0);
 
+  if (unresolvedCompetencyReferences.length > 0) {
+    concernsAndGaps.push(
+      `${unresolvedCompetencyReferences.length} scored feedback reference(s) could not be matched to a competency in the current kit (competency reordered, renamed, or removed) and were not counted — re-review them with the interviewer.`
+    );
+  }
+
   let evidenceReadiness = 'READY_FOR_HUMAN_DECISION';
   if (commentsTruncated) {
     evidenceReadiness = 'INCOMPLETE_COMMENT_HISTORY';
@@ -571,6 +612,7 @@ export function analyzeInterviewerFeedback({
   } else if (
     feedbackComments.length === 0 ||
     missingScores.length > 0 ||
+    unresolvedCompetencyReferences.length > 0 ||
     biasRiskFlags.length > 0 ||
     totalObservableEvidence === 0 ||
     evidenceTable.some((r) => r.status === 'Score Without Evidence')
@@ -616,6 +658,7 @@ export function analyzeInterviewerFeedback({
     biasRiskFlags,
     missingScores,
     calibrationGaps,
+    unresolvedCompetencyReferences,
     strengths,
     concernsAndGaps,
     recommendedFollowUpQuestions

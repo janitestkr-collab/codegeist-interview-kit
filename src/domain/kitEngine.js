@@ -13,14 +13,44 @@
 
 import crypto from 'node:crypto';
 
-const EMAIL_ADDRESS_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+// Internationalized addresses (RFC 6531 UTF-8 local parts/domains, full-width @) included.
+const EMAIL_ADDRESS_RE = /[^\s@＠<>()[\]\\,;:"'`]+[@＠][^\s@＠<>()[\]\\,;:"'`]+\.[^\s@＠<>()[\]\\,;:"'`.]{2,}/gu;
 
 /**
- * Strip/redact any email address (real or fictional) so emails are NEVER stored in KVS.
+ * Strip/redact any email address (real or fictional, ASCII or internationalized) so emails are
+ * NEVER stored in KVS.
  */
 export function redactEmailAddresses(text) {
   return String(text ?? '').replace(EMAIL_ADDRESS_RE, '[email-omitted]');
 }
+
+/**
+ * Order- and title-independent reference for a custom competency: a short hash of its
+ * normalized name. Used in ids, Jira tasks and structured comments instead of the title or
+ * its position, so reordering JD rows never moves a score and titles never leave the kit.
+ */
+export function computeCustomCompetencyRef(name) {
+  const normalized = String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const digest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 8);
+  return `CC-${digest.toUpperCase()}`;
+}
+
+export function customCompetencyId(name) {
+  return `custom-${computeCustomCompetencyRef(name).slice(3).toLowerCase()}`;
+}
+
+/**
+ * Stable reference for any competency: custom ones get their hashed ref, catalog ones their id.
+ */
+export function competencyStableKey(comp) {
+  if (!comp) return '';
+  return comp.isCustom ? comp.stableRef || computeCustomCompetencyRef(comp.name) : String(comp.id || '');
+}
+
+export const CUSTOM_CRITERIA_PLACEHOLDER = {
+  summary: 'Custom competency defined in the source JD Custom Competencies section (criteria text is read live from the JD after source access is verified).',
+  lookFor: 'Specific behavioural evidence directly demonstrating the JD-defined criteria for this competency.'
+};
 
 /**
  * Compute a deterministic SHA-256 content hash of a JD's normalized text so any edit
@@ -632,12 +662,37 @@ export function extractDetectedTools(jdText) {
 /**
  * Extract shift / schedule signals from JD text if present.
  */
+const SCHEDULE_TOKENS = [
+  { label: 'weekdays', regex: /\bweekdays?\b/i },
+  { label: 'weekends', regex: /\bweekends?\b/i },
+  { label: 'Mon-Fri', regex: /\bmon(?:day)?\s*(?:-|–|to)\s*fri(?:day)?\b/i },
+  { label: 'evenings', regex: /\bevenings?\b/i },
+  { label: 'overnight', regex: /\bovernights?\b|\bnight\s+shifts?\b/i },
+  { label: 'opening shift', regex: /\bopening[-\s]shifts?\b/i },
+  { label: 'closing shift', regex: /\bclosing[-\s]shifts?\b/i },
+  { label: 'rotating shifts', regex: /\brotating\s+shifts?\b/i },
+  { label: 'on-call', regex: /\bon[-\s]call\b/i },
+  { label: 'hybrid', regex: /\bhybrid\b/i },
+  { label: 'remote', regex: /\bremote\b/i },
+  { label: '24/7', regex: /\b24\/7\b/ }
+];
+
+/**
+ * Extract a structured shift / schedule signal (normalized time range + known schedule tokens).
+ * Never copies surrounding free text, so names written next to a schedule stay out of the kit.
+ */
 export function extractScheduleSignal(jdText) {
   const clean = redactEmailAddresses(stripMarkupToText(jdText || ''));
-  const timeRange = clean.match(/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)\s*[-–to]+\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+weekdays|\s+mon[^\.,;\n]*)?)/i);
-  if (timeRange) return timeRange[1].trim();
-  const shiftPhrase = clean.match(/\b((?:weekdays|weekends|opening-shift|on-call|hybrid|remote|24\/7)[^\.,;\n]{0,40})/i);
-  return shiftPhrase ? shiftPhrase[1].trim() : '';
+  const parts = [];
+  const timeRange = clean.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  if (timeRange) {
+    const fmt = (h, m, ap) => `${Number(h)}${m ? `:${m}` : ''}${ap.toLowerCase()}`;
+    parts.push(`${fmt(timeRange[1], timeRange[2], timeRange[3])}-${fmt(timeRange[4], timeRange[5], timeRange[6])}`);
+  }
+  for (const token of SCHEDULE_TOKENS) {
+    if (token.regex.test(clean)) parts.push(token.label);
+  }
+  return parts.join(', ');
 }
 
 /**
@@ -659,14 +714,6 @@ export function extractRoleHighlights(jdText, maxHighlights = 5) {
   );
   const chosen = (prioritized.length >= 2 ? prioritized : lines).slice(0, maxHighlights);
   return chosen.map((l) => redactEmailAddresses(l));
-}
-
-function slugifyId(name) {
-  return String(name || 'custom')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 42) || 'custom-competency';
 }
 
 function escapeRegex(str) {
@@ -799,14 +846,17 @@ export function parseCustomCompetencies(jdText) {
  * Build a complete structured competency object from a user-defined Confluence Custom Competency.
  */
 function materializeCustomCompetency(custom, index, roleTitle, probe) {
-  const id = `custom-${slugifyId(custom.name)}`;
+  const stableRef = computeCustomCompetencyRef(custom.name);
+  const id = customCompetencyId(custom.name);
   return {
     id,
+    stableRef,
     order: index + 1,
     isCustom: true,
     name: custom.name,
     interviewerRole: custom.interviewerRole || 'Hiring Manager',
-    summary: `${custom.description} Defined in JD Custom Competencies section.`,
+    // JD criteria prose is never stored; hydrateCustomCriteria() fills it from the live JD.
+    summary: CUSTOM_CRITERIA_PLACEHOLDER.summary,
     matchedKeywords: ['custom-jd-competency'],
     roleSpecificProbe: probe,
     questions: [
@@ -817,7 +867,7 @@ function materializeCustomCompetency(custom, index, roleTitle, probe) {
           `What criteria or standard did you use to judge success in ${custom.name}?`,
           'What obstacle came up mid-way and how did you resolve it?'
         ],
-        lookFor: `Specific behavioural evidence directly demonstrating: ${custom.description}`
+        lookFor: CUSTOM_CRITERIA_PLACEHOLDER.lookFor
       },
       {
         id: `${id}-q2`,
@@ -966,7 +1016,7 @@ export function generateInterviewKit({
   });
 
   return {
-    kitVersion: '2.2.0',
+    kitVersion: '2.3.0',
     catalogSize: COMPETENCY_CATALOG.length,
     customCompetencyCount: customParsed.length,
     generatedAt: new Date().toISOString(),
@@ -989,6 +1039,83 @@ export function generateInterviewKit({
     },
     competencies,
     doNotAsk: tailoredDoNotAsk,
-    dataResidency: 'Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written, zero emails or raw JD excerpts stored). Zero direct external egress.'
+    dataResidency: 'Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written; no emails, raw JD excerpts, or custom criteria prose stored). Zero direct external egress.'
   };
+}
+
+function customCriteriaText(description) {
+  return {
+    summary: `${description} Defined in JD Custom Competencies section.`,
+    lookFor: `Specific behavioural evidence directly demonstrating: ${description}`
+  };
+}
+
+/**
+ * Return a display copy of a stored kit with custom-competency criteria text read from the live
+ * JD (only call after the caller's source access was verified). Never persist the result.
+ */
+export function hydrateCustomCriteria(kit, liveJdText) {
+  if (!kit || !Array.isArray(kit.competencies)) return kit;
+  const liveCustoms = new Map(
+    parseCustomCompetencies(liveJdText || '').map((c) => [computeCustomCompetencyRef(c.name), c])
+  );
+  return {
+    ...kit,
+    competencies: kit.competencies.map((comp) => {
+      if (!comp.isCustom) return comp;
+      const stableRef = comp.stableRef || computeCustomCompetencyRef(comp.name);
+      const live = liveCustoms.get(stableRef);
+      if (!live) return { ...comp, stableRef };
+      const text = customCriteriaText(live.description);
+      return {
+        ...comp,
+        stableRef,
+        summary: text.summary,
+        questions: (comp.questions || []).map((q, idx) => (idx === 0 ? { ...q, lookFor: text.lookFor } : q))
+      };
+    })
+  };
+}
+
+/**
+ * Normalize a kit into its storable form: drops raw excerpts/highlights and replaces any custom
+ * criteria prose (e.g. a hydrated display copy, or a pre-v3.5 kit) with fixed placeholders.
+ */
+export function toStoredKit(kit) {
+  if (!kit || typeof kit !== 'object') return kit;
+  const stored = structuredClone(kit);
+  delete stored.roleHighlights;
+  if (stored.source && typeof stored.source === 'object') delete stored.source.excerpt;
+  if (Array.isArray(stored.competencies)) {
+    stored.competencies = stored.competencies.map((comp) => {
+      if (!comp?.isCustom) return comp;
+      return {
+        ...comp,
+        stableRef: comp.stableRef || computeCustomCompetencyRef(comp.name),
+        summary: CUSTOM_CRITERIA_PLACEHOLDER.summary,
+        questions: (comp.questions || []).map((q, idx) =>
+          idx === 0 ? { ...q, lookFor: CUSTOM_CRITERIA_PLACEHOLDER.lookFor } : q
+        )
+      };
+    });
+  }
+  return stored;
+}
+
+/**
+ * Positions ("Competency #N") whose competency changed between the previous kit and this one,
+ * accumulated across refreshes. Number-only feedback references to these positions are ambiguous.
+ */
+export function computeAmbiguousCompetencyNumbers(previousKit, nextKit) {
+  const ambiguous = new Set(
+    (Array.isArray(previousKit?.ambiguousCompetencyNumbers) ? previousKit.ambiguousCompetencyNumbers : []).map(Number)
+  );
+  const byOrder = (kit) =>
+    new Map((kit?.competencies || []).map((c, idx) => [Number(c.order || idx + 1), competencyStableKey(c)]));
+  const prev = byOrder(previousKit);
+  const next = byOrder(nextKit);
+  for (const [order, key] of prev) {
+    if (next.get(order) !== key) ambiguous.add(order);
+  }
+  return [...ambiguous].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
 }

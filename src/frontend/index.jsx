@@ -28,6 +28,7 @@ import ForgeReconciler, {
   xcss
 } from '@forge/react';
 import { invoke, NavigationTarget, router, rovo } from '@forge/bridge';
+import { applyLoadResult } from './loadResult';
 
 const cardStyle = xcss({
   padding: 'space.200',
@@ -73,11 +74,15 @@ function statusLozengeAppearance(status) {
   }
 }
 
-function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale = false) {
-  if (approval && approvalIsCurrent && !memoIsStale) {
+// Decision status comes only from the server's single decision view (docs/DECISION_MODEL.md §4, §8)
+function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale = false, decisionReadStatus = 'OK') {
+  if (decisionReadStatus === 'UNAVAILABLE') {
+    return { label: 'Decision Status Unavailable', appearance: 'removed' };
+  }
+  if (approval && approvalIsCurrent) {
     return { label: `Human Decision: ${approval.decision.replace(/_/g, ' ')}`, appearance: 'success' };
   }
-  if (approval && (!approvalIsCurrent || memoIsStale)) {
+  if (approval && !approvalIsCurrent) {
     return { label: 'Re-Review Required (Evidence Changed)', appearance: 'moved' };
   }
   if (!memo) {
@@ -138,15 +143,16 @@ const App = () => {
     setErrorMsg(null);
     try {
       const res = await invoke('getPanelState');
-      if (!res?.ok) {
-        setErrorMsg(res?.error || 'Failed to load Interview Loop Kit state.');
-      } else {
-        setState(res);
-        if (res.currentUser?.displayName) {
-          setFbInterviewer((prev) => prev || res.currentUser.displayName);
-        }
+      // A failed reload clears the previous state so stale decisions are never shown as current
+      const next = applyLoadResult(res, 'Failed to load Interview Loop Kit state.');
+      setState(next.state);
+      if (next.errorMsg) {
+        setErrorMsg(next.errorMsg);
+      } else if (res.currentUser?.displayName) {
+        setFbInterviewer((prev) => prev || res.currentUser.displayName);
       }
     } catch (err) {
+      setState(null);
       setErrorMsg(err?.message || 'Error communicating with Forge resolver.');
     } finally {
       setLoading(false);
@@ -290,6 +296,8 @@ const App = () => {
         acknowledgeUnresolvedFlags: acknowledgeFlags === true,
         postAuditComment: postAuditComment === true,
         expectedMemoFingerprint: curMemo.evidenceFingerprint || '',
+        // The latest decision this reviewer saw; the server refuses if a newer one was recorded meanwhile
+        expectedLatestDecisionId: state?.approval?.entryId || null,
         idempotencyKey: pendingIdempotencyKey
       });
       if (!res?.ok) {
@@ -467,6 +475,23 @@ const App = () => {
     );
   }
 
+  if (!state) {
+    return (
+      <Box padding="space.200">
+        <Stack space="space.150">
+          <SectionMessage appearance="error" title="Interview Loop Kit could not be loaded">
+            <Text>{errorMsg || 'Failed to load Interview Loop Kit state.'}</Text>
+          </SectionMessage>
+          <Inline>
+            <Button appearance="primary" isDisabled={loading} onClick={loadState}>
+              Reload
+            </Button>
+          </Inline>
+        </Stack>
+      </Box>
+    );
+  }
+
   const issue = state?.issue;
   const permissions = state?.permissions || {};
   const kit = state?.kit;
@@ -478,7 +503,7 @@ const App = () => {
   const approvalHistory = state?.approvalHistory || [];
   const subtasks = state?.subtasks || [];
   const publishedPages = state?.publishedPages || {};
-  const badge = memoStatusBadge(memo, approval, approvalIsCurrent, memoIsStale);
+  const badge = memoStatusBadge(memo, approval, approvalIsCurrent, memoIsStale, state?.decisionReadStatus);
 
   const unresolvedBiasCount = memo?.biasRiskFlags?.length || 0;
   const unresolvedMissingCount = memo?.missingScores?.length || 0;
@@ -508,7 +533,7 @@ const App = () => {
   const competencyOptions = (kit?.competencies || []).map((c) => ({
     label:
       isConfluenceKit && c.isCustom
-        ? `Custom Competency #${c.order || 1} — ${c.name} (posts as Custom Competency #${c.order || 1})`
+        ? `Custom Competency #${c.order || 1} — ${c.name} (posts as Custom Competency #${c.order || 1} [${c.stableRef || 'ref'}])`
         : c.name,
     rawName: c.name,
     value: c.id
@@ -1097,9 +1122,9 @@ const App = () => {
                 {/* Latest Human Decision + Preserved Unverified Legacy Reference — ALWAYS visible even before drafting a new memo */}
                 {approval ? (
                   <SectionMessage
-                    appearance={approvalIsCurrent && !memoIsStale ? 'success' : 'warning'}
+                    appearance={approvalIsCurrent ? 'success' : 'warning'}
                     title={
-                      approvalIsCurrent && !memoIsStale
+                      approvalIsCurrent
                         ? `Latest Human Decision (Current Evidence): ${approval.decision.replace(/_/g, ' ')}`
                         : `Re-Review Required — Latest Prior Decision (${approval.decision.replace(/_/g, ' ')}) Was Recorded On Older Evidence`
                     }
@@ -1334,7 +1359,7 @@ const App = () => {
                           onChange={(e) => setPostAuditComment(Boolean(e?.target?.checked))}
                         />
 
-                        {approval && approvalIsCurrent && !memoIsStale ? (
+                        {approval && approvalIsCurrent ? (
                           <SectionMessage appearance="information" title="Decision Already Recorded For This Evidence Version">
                             <Text>
                               A human decision ({approval.decision.replace(/_/g, ' ')}) is already recorded for this exact evidence fingerprint. Update the JD criteria or add new interview feedback comments in Jira and click &quot;Analyze Feedback &amp; Draft Memo&quot; if a new decision is needed.
@@ -1350,7 +1375,7 @@ const App = () => {
                             state?.decisionReadStatus === 'UNAVAILABLE' ||
                             memoIsStale ||
                             memo?.commentsTruncated ||
-                            Boolean(approval && approvalIsCurrent && !memoIsStale) ||
+                            Boolean(approval && approvalIsCurrent) ||
                             (requiresGovernanceAck && !acknowledgeFlags)
                           }
                           onClick={handleRecordApproval}
