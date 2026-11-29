@@ -92,6 +92,9 @@ function createMockKvs({ failTransact = false } = {}) {
       const val = store.get(key);
       return val === undefined ? undefined : structuredClone(val);
     },
+    delete: async (key) => {
+      store.delete(key);
+    },
     set: async (key, val, opts = {}) => {
       const fault =
         nextSetFault && (!nextSetFault.keyPrefix || key.startsWith(nextSetFault.keyPrefix))
@@ -2064,6 +2067,285 @@ test('G3c-5: Live-only memo leaves zero quotes/names in KVS, handles public->res
     const savedDecision = env.kvsStore.get(`decision:HIRE-1:${freshMemo.memo.evidenceFingerprint}`);
     assert.equal(savedDecision.approverAccountId, 'ERASED_USER');
     assert.equal(savedDecision.decision, 'HOLD_MORE_EVIDENCE', 'Decision verdict preserved after account anonymization');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+// ============================================================================
+// G3d Remediation Verification Tests (4 Audit Findings + Medium Items)
+// ============================================================================
+
+test('G3d-1 (Item 1): Confluence custom competencies NEVER copy user-authored custom names, owners, descriptions, or lookFor into Jira sub-tasks or fallback linked Tasks', async () => {
+  const customJdHtml = `
+    <h2>Clinic Operations &amp; Family Care Coordinator</h2>
+    <p>Front desk check-in, EHR scheduling accuracy, and clinic sanitization workflows.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>SECRET_CUSTOM_COMP_ALPHA</td><td>SECRET_OWNER_BETA</td><td>SECRET_LOOKFOR_GAMMA must handle confidential pediatric allergy escalations</td></tr>
+        <tr><td>SECRET_CUSTOM_COMP_DELTA</td><td>SECRET_OWNER_EPSILON</td><td>SECRET_LOOKFOR_ZETA tracks restricted vendor billing audits</td></tr>
+      </tbody>
+    </table>
+  `;
+
+  for (const includeSubtaskType of [true, false]) {
+    const env = createMockAtlassianEnvironment({ includeSubtaskType });
+    env.confluencePages.get('55501').body.storage.value = customJdHtml;
+    setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+    const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+    try {
+      const built = await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+      assert.equal(built.ok, true);
+      assert.equal(built.kit.customCompetencyCount, 2);
+
+      const created = await panelResolvers.createInterviewerSubtasks({ context: ctx });
+      assert.equal(created.ok, true);
+      assert.equal(created.createdCount, 4);
+
+      const secretPattern =
+        /SECRET_CUSTOM_COMP_ALPHA|SECRET_OWNER_BETA|SECRET_LOOKFOR_GAMMA|SECRET_CUSTOM_COMP_DELTA|SECRET_OWNER_EPSILON|SECRET_LOOKFOR_ZETA|Priya Nair/;
+
+      for (const task of created.subtasks) {
+        const createdIssue = env.jiraIssues.get(task.issueKey);
+        assert.ok(createdIssue, `Expected created Jira issue ${task.issueKey}`);
+        const serialized = JSON.stringify({
+          summary: createdIssue.fields.summary,
+          description: createdIssue.fields.description
+        });
+        assert.doesNotMatch(
+          serialized,
+          secretPattern,
+          `Created ${task.mode} ${task.issueKey} MUST NOT contain any custom Confluence JD text or candidate name`
+        );
+        assert.match(serialized, /Confluence Page ID 55501/);
+      }
+
+      const customTaskSummaries = created.subtasks.map((t) => env.jiraIssues.get(t.issueKey).fields.summary);
+      assert.ok(customTaskSummaries.some((s) => /Custom Competency #1/.test(s)));
+      assert.ok(customTaskSummaries.some((s) => /Custom Competency #2/.test(s)));
+    } finally {
+      resetAtlassianClients();
+    }
+  }
+});
+
+test('G3d-2 (Item 2): PII minimization in KVS/titles + strongly-consistent Admin issue & project-wide privacy cleanup and legacy memo purge', async () => {
+  const env = createMockAtlassianEnvironment();
+  // Remove Confluence JD link from HIRE-1 description so buildKit uses Jira issue description
+  env.jiraIssues.get('HIRE-1').fields.description = textToAdf(
+    'Clinic Operations Coordinator responsible for front-desk EHR scheduling, anxious parent communication, and HIPAA sanitization logs.'
+  );
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx1 = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  const ctx2 = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-2' } } };
+  const hubCtx = { accountId: 'acct-hiring-mgr', extension: { project: { key: 'HIRE' } } };
+  try {
+    // 1. Jira-description kit omits excerpt and candidate-bearing summary
+    const jiraBuilt = await panelResolvers.buildKit({ payload: {}, context: ctx1 });
+    assert.equal(jiraBuilt.ok, true);
+    const storedKit = env.kvsStore.get('kit:HIRE-1');
+    assert.equal(storedKit.source.type, 'jira-description');
+    assert.equal(storedKit.source.excerpt, undefined);
+    assert.equal(storedKit.source.title, 'HIRE-1');
+    assert.doesNotMatch(JSON.stringify(storedKit), /Priya Nair/);
+
+    // 2. Confluence publishing omits title from published:<issueKey> AND omits candidate name from Decision Brief title
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx1 });
+    const briefPub = await panelResolvers.publishDecisionBriefToConfluence({
+      payload: { spaceId: '100' },
+      context: ctx1
+    });
+    assert.equal(briefPub.ok, true);
+    const storedPub = env.kvsStore.get('published:HIRE-1');
+    assert.equal(storedPub.decisionPage.title, undefined, 'published:<issueKey> must not persist candidate-bearing title');
+    const savedConfluencePage = env.confluencePages.get(briefPub.page.pageId);
+    assert.equal(savedConfluencePage.title, 'Hiring Decision Brief (HIRE-1)');
+    assert.doesNotMatch(savedConfluencePage.title, /Priya Nair/);
+
+    // 3. Seed legacy pre-v3 memo:<issueKey> AND record v3 decisions on BOTH HIRE-1 and HIRE-2
+    env.kvsStore.set('memo:HIRE-1', { markdownDraft: 'LEGACY_V2_MEMO_PII_HIRE_1' });
+    env.kvsStore.set('memo:HIRE-2', { markdownDraft: 'LEGACY_V2_MEMO_PII_HIRE_2' });
+
+    const dec1 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Decision on HIRE-1 before cleanup test.',
+        expectedMemoFingerprint: memo1.memo.evidenceFingerprint
+      },
+      context: ctx1
+    });
+    assert.equal(dec1.ok, true);
+
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx2 });
+    const memo2 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx2 });
+    const dec2 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Decision on HIRE-2 before project cleanup test.',
+        expectedMemoFingerprint: memo2.memo.evidenceFingerprint
+      },
+      context: ctx2
+    });
+    assert.equal(dec2.ok, true);
+
+    // 4. Enable stale kvs.query() delay! Strongly-consistent direct keys (decision-index:, memo-meta:) MUST STILL find & clean records!
+    env.setStaleQueryDelay(true);
+
+    // Issue-level cleanup as Project Admin
+    env.setPermissionProfile('admin');
+    const issueCleanup = await panelResolvers.anonymizeApproverAccount({
+      payload: { targetAccountId: 'acct-hiring-mgr', purgeLegacyMemo: true },
+      context: ctx1
+    });
+    assert.equal(issueCleanup.ok, true);
+    assert.equal(issueCleanup.anonymizedRecordCount, 1);
+    assert.equal(issueCleanup.legacyMemoPurged, true);
+    assert.equal(issueCleanup.matchedAnyRecord, true);
+    assert.equal(env.kvsStore.has('memo:HIRE-1'), false, 'Legacy memo:HIRE-1 must be purged');
+    assert.equal(env.kvsStore.get(`decision:HIRE-1:${memo1.memo.evidenceFingerprint}`).approverAccountId, 'ERASED_USER');
+
+    // Project-wide cleanup: rejected for non-admin, succeeds for Project Admin even under stale query delay!
+    env.setPermissionProfile('approver');
+    const nonAdminHubCleanup = await hubResolvers.runProjectPrivacyCleanup({
+      payload: { targetAccountId: 'acct-hiring-mgr', purgeLegacyMemos: true },
+      context: hubCtx
+    });
+    assert.equal(nonAdminHubCleanup.ok, false);
+    assert.equal(nonAdminHubCleanup.forbidden, true);
+
+    env.setPermissionProfile('admin');
+    const adminHubCleanup = await hubResolvers.runProjectPrivacyCleanup({
+      payload: { targetAccountId: 'acct-hiring-mgr', purgeLegacyMemos: true },
+      context: hubCtx
+    });
+    assert.equal(adminHubCleanup.ok, true);
+    assert.equal(adminHubCleanup.totalAnonymizedRecords, 1, 'Should anonymize remaining HIRE-2 decision via decision-index:');
+    assert.equal(adminHubCleanup.totalLegacyMemosPurged, 1, 'Should purge remaining legacy memo:HIRE-2');
+    assert.equal(env.kvsStore.has('memo:HIRE-2'), false);
+    assert.equal(env.kvsStore.get(`decision:HIRE-2:${memo2.memo.evidenceFingerprint}`).approverAccountId, 'ERASED_USER');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3d-3 (Item 3): Content-stable fingerprint ignores kit refresh timestamp AND decision-index keeps prior decisions visible immediately under query lag', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const memo1 = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    const fp1 = memo1.memo.evidenceFingerprint;
+
+    const dec1 = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'HOLD_MORE_EVIDENCE',
+        rationale: 'Holding on fp1 pending additional clinical protocol score.',
+        expectedMemoFingerprint: fp1
+      },
+      context: ctx
+    });
+    assert.equal(dec1.ok, true);
+    assert.ok(env.kvsStore.get('decision-index:HIRE-1')?.fingerprints?.includes(fp1));
+
+    // Refresh Interview Kit from the EXACT SAME Confluence JD (produces a new generatedAt!)
+    await new Promise((r) => setTimeout(r, 15));
+    const refreshedKit = await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    assert.equal(refreshedKit.ok, true);
+    const memoAfterRefresh = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.equal(
+      memoAfterRefresh.memo.evidenceFingerprint,
+      fp1,
+      'Refreshing a kit on unchanged JD + comments MUST keep the exact same evidenceFingerprint'
+    );
+
+    // Attempting a DIFFERENT decision after a no-op kit refresh is STILL blocked!
+    const blockedOverwrite = await panelResolvers.recordHumanApproval({
+      payload: {
+        decision: 'PROCEED_TO_OFFER',
+        rationale: 'Trying to bypass 1-decision-per-evidence rule by clicking Refresh Interview Kit.',
+        acknowledgeUnresolvedFlags: true,
+        expectedMemoFingerprint: memoAfterRefresh.memo.evidenceFingerprint
+      },
+      context: ctx
+    });
+    assert.equal(blockedOverwrite.ok, false);
+    assert.equal(blockedOverwrite.alreadyDecidedForEvidence, true);
+
+    // Add a REAL new comment (fingerprint changes fp1 -> fp2) while kvs.query() is lagging!
+    env.jiraComments.get('HIRE-1').push({
+      id: '98001',
+      author: { displayName: 'Dr. Hannah Sato', accountId: 'acct-sato' },
+      created: '2026-11-29T09:10:00.000Z',
+      updated: '2026-11-29T09:10:00.000Z',
+      body: textToAdf('Interviewer: Dr. Hannah Sato\nSafety, Hygiene & Protocol Adherence (4/4): Verified complete sanitization checklist in follow-up.')
+    });
+    env.setStaleQueryDelay(true);
+
+    // Strongly-consistent decision-index:HIRE-1 MUST keep prior decision visible as Re-Review Required (never flickering back to Draft)!
+    const stateAfterChange = await panelResolvers.getPanelState({ context: ctx });
+    assert.equal(stateAfterChange.ok, true);
+    assert.notEqual(stateAfterChange.memo.evidenceFingerprint, fp1);
+    assert.equal(stateAfterChange.approval?.decision, 'HOLD_MORE_EVIDENCE');
+    assert.equal(stateAfterChange.approvalIsCurrent, false, 'Prior decision must remain immediately visible as Re-Review Required even when kvs.query() lags');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3d-4 (Item 4): Retryable Confluence JD auto-init via pendingConfluenceJdId AND simultaneous legacyPropertyReadError with preserved legacy reference', async () => {
+  const env = createMockAtlassianEnvironment();
+  // Simulate candidate created from Confluence (Start Hiring Loop in Jira) with Auto-Init marker
+  env.jiraIssues.get('HIRE-1').fields.description = textToAdf(
+    'Confluence JD Page ID: 55501\nInterview Loop Role: Clinic Operations Coordinator\nInterview Loop Auto-Init: pending\nFallback notes: EHR scheduling and family check-in.'
+  );
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const ctx1 = { accountId: 'acct-editor-1', extension: { issue: { key: 'HIRE-1' } } };
+  const ctx2 = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-2' } } };
+  try {
+    // 1. User 1 has Jira edit permission but NO Confluence JD access -> fallback kit sets pendingConfluenceJdId = '55501'
+    env.setPermissionProfile('editor');
+    env.setConfluenceAccess(false);
+    const firstView = await panelResolvers.getPanelState({ context: ctx1 });
+    assert.equal(firstView.ok, true);
+    assert.equal(firstView.kit.source.type, 'jira-description');
+    assert.equal(firstView.kit.pendingConfluenceJdId, '55501');
+    assert.ok(firstView.autoInitFallbackWarning);
+
+    // 2. Later, User 2 WITH Confluence JD access opens the same issue -> automatically retries & upgrades kit to Confluence JD!
+    env.setPermissionProfile('approver');
+    env.setConfluenceAccess(true);
+    const secondView = await panelResolvers.getPanelState({
+      context: { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } }
+    });
+    assert.equal(secondView.ok, true);
+    assert.equal(secondView.kit.source.type, 'confluence-page');
+    assert.equal(secondView.kit.source.ref, '55501');
+    assert.equal(secondView.kit.pendingConfluenceJdId, undefined);
+
+    // 3. Simultaneous legacy-approval-ref: AND Jira property GET 503 -> BOTH legacyUnverifiedApproval AND legacyPropertyReadError returned!
+    env.kvsStore.set('legacy-approval-ref:HIRE-2', {
+      decision: 'HOLD_MORE_EVIDENCE',
+      approvedAt: '2026-11-26T00:00:00.000Z',
+      trustLevel: 'UNVERIFIED_LEGACY_REFERENCE',
+      source: 'legacy-v2-jira-property-preserved'
+    });
+    env.issueProperties.set('HIRE-2:interview-loop-approval', {
+      decision: 'HOLD_MORE_EVIDENCE',
+      approvedAt: '2026-11-26T00:00:00.000Z'
+    });
+    env.setFailNextPropertyGet503(true);
+
+    const state2 = await panelResolvers.getPanelState({ context: ctx2 });
+    assert.equal(state2.ok, true);
+    assert.equal(state2.legacyUnverifiedApproval?.decision, 'HOLD_MORE_EVIDENCE');
+    assert.match(
+      state2.legacyPropertyReadError || '',
+      /503/,
+      'legacyPropertyReadError must still be reported even when legacy-approval-ref: also exists'
+    );
   } finally {
     resetAtlassianClients();
   }

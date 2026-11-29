@@ -129,6 +129,10 @@ const App = () => {
   const [postAuditComment, setPostAuditComment] = useState(false);
   const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState(() => makeClientIdempotencyKey());
 
+  // Project-Admin privacy cleanup inputs
+  const [privacyTargetAccountId, setPrivacyTargetAccountId] = useState('');
+  const [purgeLegacyMemoFlag, setPurgeLegacyMemoFlag] = useState(true);
+
   const loadState = async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -377,7 +381,7 @@ const App = () => {
         setErrorMsg(res?.error || 'Could not publish Interview Kit to Confluence.');
       } else {
         setNotice(
-          `${res.updated ? 'Updated' : 'Published'} Confluence page "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}).${res.commentWarning ? ` (${res.commentWarning})` : ''}`
+          `${res.updated ? 'Updated' : 'Published'} Confluence Interview Kit (Page ID: ${res.page.pageId}, v${res.page.versionNumber}).${res.commentWarning ? ` (${res.commentWarning})` : ''}`
         );
         await loadState();
       }
@@ -405,12 +409,41 @@ const App = () => {
         setErrorMsg(res?.error || 'Could not publish Decision Brief to Confluence.');
       } else {
         setNotice(
-          `${res.updated ? 'Updated' : 'Published'} Hiring Decision Brief "${res.page.title}" (ID: ${res.page.pageId}, v${res.page.versionNumber}) in Confluence.${res.commentWarning ? ` (${res.commentWarning})` : ''}`
+          `${res.updated ? 'Updated' : 'Published'} Hiring Decision Brief in Confluence (Page ID: ${res.page.pageId}, v${res.page.versionNumber}).${res.commentWarning ? ` (${res.commentWarning})` : ''}`
         );
         await loadState();
       }
     } catch (err) {
       setErrorMsg(err?.message || 'Error publishing Decision Brief to Confluence.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunIssuePrivacyCleanup = async () => {
+    if (!privacyTargetAccountId.trim() && !purgeLegacyMemoFlag) {
+      setErrorMsg('Enter an Atlassian accountId to anonymize or keep legacy memo purge enabled.');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('anonymizeApproverAccount', {
+        targetAccountId: privacyTargetAccountId.trim(),
+        purgeLegacyMemo: purgeLegacyMemoFlag === true
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not complete privacy cleanup.');
+      } else {
+        setPrivacyTargetAccountId('');
+        setNotice(
+          `Privacy cleanup completed on ${res.issueKey}: anonymized ${res.anonymizedRecordCount} decision record(s); legacy memo purged: ${res.legacyMemoPurged ? 'yes' : 'no'}.`
+        );
+        await loadState();
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Error running privacy cleanup.');
     } finally {
       setBusy(false);
     }
@@ -1126,6 +1159,9 @@ const App = () => {
                             </Button>
                           ) : null}
                         </Inline>
+                        <HelperMessage>
+                          Posting a Draft Memo creates a static Jira comment visible to all issue viewers; later comment restrictions or deletions will not retroactively edit already-posted comments.
+                        </HelperMessage>
                         {!selectedPublishSpace?.value ? (
                           <HelperMessage>
                             Select a restricted Confluence space in Tab 1 before publishing a Decision Brief to Confluence.
@@ -1133,7 +1169,7 @@ const App = () => {
                         ) : null}
                         {publishedPages?.decisionPage ? (
                           <Text size="small">
-                            Archived in Confluence: &quot;{publishedPages.decisionPage.title}&quot; (Page ID: {publishedPages.decisionPage.pageId})
+                            Archived in Confluence: Page ID {publishedPages.decisionPage.pageId} (v{publishedPages.decisionPage.versionNumber})
                           </Text>
                         ) : null}
                       </Stack>
@@ -1166,7 +1202,11 @@ const App = () => {
                         }
                       >
                         <Stack space="space.050">
-                          <Text>Verified Approver: {approval.reviewerName}</Text>
+                          <Text>
+                            {approval.trustLevel === 'LEGACY_PRE_V3_KVS'
+                              ? `Legacy Self-Entered Name (Unverified Pre-v3): ${approval.reviewerName}`
+                              : `Verified Approver: ${approval.reviewerName}`}
+                          </Text>
                           <Text>Timestamp (UTC): {approval.approvedAt}</Text>
                           {approval.approvedMemoFingerprint ? (
                             <Text size="small">Evidence Fingerprint: {String(approval.approvedMemoFingerprint).slice(0, 16)}</Text>
@@ -1192,10 +1232,12 @@ const App = () => {
                     {legacyUnverifiedApproval ? (
                       <SectionMessage
                         appearance="warning"
-                        title={`Preserved Legacy Pre-v3 Reference (Unverified): ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
+                        title={`Legacy Pre-v3 Jira Property Reference (Unverified): ${String(legacyUnverifiedApproval.decision || '').replace(/_/g, ' ')}`}
                       >
                         <Text>
-                          A pre-v3 Jira issue-property record ({legacyUnverifiedApproval.approvedAt || 'unknown time'}) is preserved separately in restricted storage for historical reference and is never treated as a verified v3 KVS audit entry.
+                          {legacyUnverifiedApproval.source === 'legacy-v2-jira-property-readonly'
+                            ? `Read directly (read-only) from original pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}). Never modified by v3.3 and not treated as a verified KVS decision.`
+                            : `Preserved separately from a pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}) for historical reference and not treated as a verified KVS decision.`}
                         </Text>
                       </SectionMessage>
                     ) : null}
@@ -1361,6 +1403,33 @@ const App = () => {
                         </Button>
                       </Stack>
                     </Box>
+
+                    {permissions.canAdminister ? (
+                      <Box xcss={subtleBoxStyle}>
+                        <Stack space="space.100">
+                          <Heading size="xsmall">Project Admin: Privacy Cleanup &amp; Account Anonymization</Heading>
+                          <HelperMessage>
+                            Replaces a closed/erased Atlassian accountId with &quot;ERASED_USER&quot; (and removes legacy cached display names) in this issue&apos;s KVS decision records while preserving hiring decisions, and optionally purges pre-v3 cached memo records.
+                          </HelperMessage>
+                          <Label labelFor="privacy-acct-id">Atlassian accountId to Anonymize (Optional)</Label>
+                          <Textfield
+                            id="privacy-acct-id"
+                            value={privacyTargetAccountId}
+                            onChange={(e) => setPrivacyTargetAccountId(e.target.value)}
+                            placeholder="e.g. 712020:..."
+                          />
+                          <Checkbox
+                            id="privacy-purge-legacy-memo"
+                            label="Also purge any pre-v3 cached memo:<issueKey> KVS record on this issue"
+                            isChecked={purgeLegacyMemoFlag}
+                            onChange={(e) => setPurgeLegacyMemoFlag(Boolean(e?.target?.checked))}
+                          />
+                          <Button appearance="subtle" isDisabled={busy} onClick={handleRunIssuePrivacyCleanup}>
+                            Run Issue Privacy Cleanup
+                          </Button>
+                        </Stack>
+                      </Box>
+                    ) : null}
                   </Stack>
                 )}
               </Stack>

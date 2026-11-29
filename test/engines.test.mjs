@@ -62,7 +62,7 @@ test('generateInterviewKit produces 4 competencies, 2 questions + follow-ups eac
     assert.ok(comp.rubric[1] && comp.rubric[2] && comp.rubric[3] && comp.rubric[4]);
   }
   assert.ok(kit.doNotAsk.length >= 5);
-  assert.match(kit.dataResidency, /Zero external egress/i);
+  assert.match(kit.dataResidency, /Zero (direct )?external egress/i);
 });
 
 test('analyzeInterviewerFeedback groups evidence, flags vague judgements, missing scores, calibration splits, and never auto-decides', () => {
@@ -674,4 +674,103 @@ test('G3b: Restricted Jira comments are excluded from shared memo & fingerprint,
   });
   assert.doesNotMatch(briefHtml, /starting a family soon/, 'Protected-characteristic text must be redacted across EVERY Confluence column');
   assert.match(briefHtml, /Redacted in Confluence export/);
+});
+
+test('G3d: Kit omits excerpt & candidate summary, fingerprint is content-stable across kit refreshes, custom Confluence competencies stay out of Jira tasks, and truncation counts only unrestricted comments', () => {
+  // 1. Jira-description kit omits excerpt and candidate-bearing summary
+  const jiraKit = generateInterviewKit({
+    roleTitle: 'Clinic Coordinator',
+    jdText: CLINIC_JD_HTML,
+    sourceType: 'jira-description',
+    sourceRef: 'HIRE-MIN',
+    sourceTitle: 'Candidate: Priya Nair — Clinic Coordinator',
+    issueKey: 'HIRE-MIN'
+  });
+  assert.equal(jiraKit.source.excerpt, undefined, 'kit.source.excerpt must not be stored');
+  assert.equal(jiraKit.source.title, 'HIRE-MIN', 'jira-description source.title must use issueKey, not candidate summary');
+
+  // 2. Evidence fingerprint is content-stable across kit refreshes (independent of generatedAt)
+  const kitRefreshA = generateInterviewKit({
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    jdText: CLINIC_JD_HTML,
+    sourceType: 'confluence-page',
+    sourceRef: '55501',
+    sourceTitle: 'JD: Clinic Coordinator',
+    issueKey: 'HIRE-STABLE'
+  });
+  const kitRefreshB = generateInterviewKit({
+    roleTitle: 'Clinic Operations & Family Care Coordinator',
+    jdText: CLINIC_JD_HTML,
+    sourceType: 'confluence-page',
+    sourceRef: '55501',
+    sourceTitle: 'JD: Clinic Coordinator',
+    issueKey: 'HIRE-STABLE'
+  });
+  kitRefreshA.generatedAt = '2026-11-29T01:00:00.000Z';
+  kitRefreshB.generatedAt = '2026-11-29T08:00:00.000Z';
+  const sampleComments = [
+    { id: 'c1', bodyText: 'Safety, Hygiene & Protocol Adherence (3/4): Verified sanitization log.' }
+  ];
+  const fpA = computeEvidenceFingerprint({ kit: kitRefreshA, comments: sampleComments });
+  const fpB = computeEvidenceFingerprint({ kit: kitRefreshB, comments: sampleComments });
+  assert.equal(fpA, fpB, 'Refreshing a kit from identical JD content must produce the exact same evidenceFingerprint');
+
+  const changedKit = generateInterviewKit({
+    roleTitle: 'B2B Account Executive',
+    jdText: 'Drive outbound Salesforce pipeline and negotiate renewals.',
+    sourceType: 'confluence-page',
+    sourceRef: '55501',
+    issueKey: 'HIRE-STABLE'
+  });
+  const fpChanged = computeEvidenceFingerprint({ kit: changedKit, comments: sampleComments });
+  assert.notEqual(fpA, fpChanged, 'Changing meaningful JD/kit competencies must change evidenceFingerprint');
+
+  // 3. Confluence-sourced custom competency NEVER leaks custom name/owner/description/lookFor into Jira tasks
+  const customJd = `
+    <h2>Role Overview</h2>
+    <p>Clinic operations coordinator handling front desk scheduling.</p>
+    <h2>Custom Competencies</h2>
+    <table>
+      <thead><tr><th>Competency</th><th>Owner</th><th>Criteria</th></tr></thead>
+      <tbody>
+        <tr><td>SECRET_CUSTOM_TITLE</td><td>SECRET_CUSTOM_OWNER</td><td>SECRET_CUSTOM_CRITERIA</td></tr>
+      </tbody>
+    </table>
+  `;
+  const customKit = generateInterviewKit({
+    roleTitle: 'Clinic Coordinator',
+    jdText: customJd,
+    sourceType: 'confluence-page',
+    sourceRef: '9001',
+    issueKey: 'HIRE-SEC'
+  });
+  const customComp = customKit.competencies.find((c) => c.isCustom);
+  assert.ok(customComp);
+  const taskDesc = buildSubtaskDescription({
+    kit: customKit,
+    competency: customComp,
+    competencyIndex: 0,
+    parentIssueKey: 'HIRE-SEC',
+    candidateName: 'Priya Nair'
+  });
+  assert.doesNotMatch(taskDesc, /SECRET_CUSTOM_TITLE|SECRET_CUSTOM_OWNER|SECRET_CUSTOM_CRITERIA|Priya Nair/);
+  assert.match(taskDesc, /Custom Competency #1/);
+  assert.match(taskDesc, /Confluence Page ID 9001/);
+
+  // 4. Truncated comment notice reports ONLY unrestricted analyzed comment count (never unfiltered comments.length)
+  const truncatedMemo = analyzeInterviewerFeedback({
+    kit: kitRefreshA,
+    comments: [
+      { id: 'u1', authorName: 'Panel A', bodyText: 'Safety, Hygiene & Protocol Adherence (4/4): Verified sterilization audit log.' },
+      { id: 'r1', authorName: 'HR', isRestricted: true, visibility: { type: 'role', value: 'HR' }, bodyText: 'Restricted HR note 1' },
+      { id: 'r2', authorName: 'HR', isRestricted: true, visibility: { type: 'role', value: 'HR' }, bodyText: 'Restricted HR note 2' }
+    ],
+    commentsTruncated: true,
+    issueKey: 'HIRE-TRUNC'
+  });
+  assert.equal(truncatedMemo.evidenceReadiness, 'INCOMPLETE_COMMENT_HISTORY');
+  const truncLine = truncatedMemo.concernsAndGaps.find((line) => /truncated/i.test(line));
+  assert.ok(truncLine);
+  assert.match(truncLine, /1 unrestricted feedback comment/);
+  assert.doesNotMatch(truncLine, /3 unrestricted|First 3/);
 });

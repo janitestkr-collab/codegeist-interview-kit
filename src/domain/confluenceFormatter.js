@@ -263,15 +263,51 @@ export function buildDecisionBriefConfluenceHtml({
  */
 export function buildSubtaskDescription({ kit, competency, parentIssueKey, candidateName = '', isFallbackLinkedTask = false }) {
   const isConfluenceSourced = kit?.source?.type === 'confluence-page';
+  const isCustomConfluenceComp = isConfluenceSourced && Boolean(competency?.isCustom);
+  const compOrder = competency?.order || 1;
+
+  // Strict source-visibility preservation:
+  // When a kit comes from Confluence, NEVER copy user-authored Custom Competency names,
+  // descriptions, owners, lookFor criteria, or JD excerpts into Jira sub-tasks or fallback Tasks.
+  // Keep only standardized competency prompts/rubrics and a link to the access-controlled Confluence page.
+  if (isCustomConfluenceComp) {
+    return [
+      `[INTERVIEWER ASSIGNMENT — Custom Competency #${compOrder}]`,
+      `Parent Candidate Issue: ${parentIssueKey}`,
+      `Suggested Interviewer Role: Assigned Interviewer`,
+      `Source Job Description: Confluence Page ID ${kit.source.ref} (open in Confluence with authorized access for the custom competency name, owner, and evaluation criteria)`,
+      '',
+      '1. STAR Behavioural Questions to Ask:',
+      `Q1: Ask the candidate for a concrete past example aligned to Custom Competency #${compOrder} defined in Confluence Page ID ${kit.source.ref}. What actions did they take and what was the measurable outcome?`,
+      '  - Follow-up: What standard or checklist guided their decision?',
+      '  - Follow-up: What obstacle occurred mid-way and how did they resolve it?',
+      '  - Look for: Verifiable past behaviour, clear personal ownership, and measurable outcome.',
+      `Q2: Ask about a challenging trade-off or cross-team coordination scenario related to Custom Competency #${compOrder}. What did they adjust afterward?`,
+      '  - Follow-up: How did they verify results with stakeholders?',
+      '  - Look for: Clear ownership, concrete before-and-after impact, and willingness to iterate on evidence.',
+      '',
+      '2. 1-4 Anchored Scoring Rubric:',
+      '  1/4: Cannot provide a concrete behavioural example or relies on vague assertions.',
+      '  2/4: Shows partial familiarity but needed heavy direction or missed key outcomes.',
+      '  3/4: Consistently demonstrates the competency independently with verifiable behavioural evidence.',
+      '  4/4: Role-model execution—improves team workflows and delivers measurable impact.',
+      '',
+      '3. Do-Not-Ask Reminder:',
+      'Avoid questions about age, family/marital status, pregnancy, health/disability, religion, national origin, or personal finances. Ask only job-relevant and published-schedule questions.',
+      '',
+      `4. How to Submit Feedback (post as a comment on ${parentIssueKey}):`,
+      'Interviewer: <Your Name>',
+      `Custom Competency #${compOrder} (<1-4>/4): <Describe the specific situation, action taken, and measurable outcome the candidate shared.>`
+    ].join('\n');
+  }
+
   const sourceLine = isConfluenceSourced
     ? `Source Job Description: Confluence Page ID ${kit.source.ref} (open in Confluence with authorized access for role-specific context)`
     : null;
-  // Preserve source visibility: never copy Confluence JD excerpts into Jira sub-tasks or fallback Tasks,
-  // and omit candidate summary on fallback linked Tasks that may not inherit parent issue security levels.
   const lines = [
     `[INTERVIEWER ASSIGNMENT — ${competency.name}]`,
     `Parent Candidate Issue: ${parentIssueKey}`,
-    !isFallbackLinkedTask && candidateName ? `Candidate: ${candidateName}` : null,
+    !isFallbackLinkedTask && !isConfluenceSourced && candidateName ? `Candidate: ${candidateName}` : null,
     !isConfluenceSourced ? `Role: ${kit?.roleTitle || 'Hiring Role'}` : null,
     `Suggested Interviewer Role: ${competency.interviewerRole}`,
     sourceLine,

@@ -53,9 +53,10 @@ export function isRestrictedJiraComment(comment) {
 }
 
 /**
- * Compute a deterministic SHA-256 fingerprint over the interview kit identity and
- * all unrestricted, non-app candidate feedback comments. Used to bind human approvals
- * strictly to the exact shared evidence reviewed and detect stale approvals.
+ * Compute a deterministic, content-based SHA-256 fingerprint over the meaningful interview
+ * kit content (excluding volatile generation timestamps!) and all unrestricted, non-app
+ * candidate feedback comments. Rebuilding a kit from identical JD content yields the exact
+ * same fingerprint; changing JD content or comments produces a new fingerprint.
  */
 export function computeEvidenceFingerprint({
   kit,
@@ -82,8 +83,17 @@ export function computeEvidenceFingerprint({
 
   const canonical = JSON.stringify({
     kitVersion: kit?.kitVersion || '',
-    kitGeneratedAt: kit?.generatedAt || '',
-    competencyIds: (kit?.competencies || []).map((c) => c.id),
+    roleTitle: kit?.roleTitle || '',
+    workplaceSetting: kit?.workplaceSetting || '',
+    sourceType: kit?.source?.type || '',
+    sourceRef: kit?.source?.ref || '',
+    competencies: (kit?.competencies || []).map((c) => ({
+      id: c.id || '',
+      name: c.name || '',
+      isCustom: Boolean(c.isCustom),
+      questionPrompts: (c.questions || []).map((q) => q.prompt || ''),
+      rubric: c.rubric || {}
+    })),
     commentsTruncated: Boolean(commentsTruncated),
     feedbackComments
   });
@@ -517,7 +527,7 @@ export function analyzeInterviewerFeedback({
   if (commentsTruncated) {
     evidenceReadiness = 'INCOMPLETE_COMMENT_HISTORY';
     concernsAndGaps.unshift(
-      `Comment history was truncated (${comments.length} of ${totalCommentCount || 'more'} comments analyzed). Review all comments directly before making an offer decision.`
+      `Comment history was truncated at Jira's page fetch limit (${feedbackComments.length} unrestricted feedback comment(s) analyzed; additional unread comments exist). Inspect Jira directly before making an offer decision.`
     );
   } else if (
     feedbackComments.length === 0 ||

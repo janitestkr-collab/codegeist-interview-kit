@@ -255,8 +255,9 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
   let jdText = issue.descriptionText;
   let sourceType = 'jira-description';
   let sourceRef = issue.key;
-  let sourceTitle = issue.summary;
+  let sourceTitle = issue.key;
   let sourceFallbackWarning = null;
+  let pendingConfluenceJdId = null;
 
   if (confluencePageId) {
     const page = await getConfluencePageById(String(confluencePageId).trim());
@@ -280,14 +281,18 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
         sourceRef = page.id;
         sourceTitle = page.title;
       } catch (err) {
-        sourceFallbackWarning = `Could not read linked Confluence JD Page ID ${refMatch[1]} (${err.message}); initialized from Jira issue description instead.`;
+        pendingConfluenceJdId = refMatch[1];
+        sourceFallbackWarning = `Could not read linked Confluence JD Page ID ${refMatch[1]} (${err.message}); initialized temporary fallback from Jira issue description. An authorized Confluence viewer can auto-retry on open.`;
         console.warn(`Could not fetch linked Confluence page for ${validKey}; falling back to Jira description:`, err.message);
       }
     }
   }
 
   const roleFromDescMatch = issue.descriptionText.match(/^Interview\s+Loop\s+Role\s*:\s*(.+)$/im);
-  const resolvedRoleTitle = roleTitle || roleFromDescMatch?.[1]?.trim() || sourceTitle || issue.summary;
+  const resolvedRoleTitle =
+    roleTitle ||
+    roleFromDescMatch?.[1]?.trim() ||
+    (sourceType === 'confluence-page' ? sourceTitle : 'Hiring Role');
 
   const kit = generateInterviewKit({
     roleTitle: resolvedRoleTitle,
@@ -297,6 +302,9 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
     sourceTitle,
     issueKey: issue.key
   });
+  if (pendingConfluenceJdId) {
+    kit.pendingConfluenceJdId = pendingConfluenceJdId;
+  }
 
   await saveInterviewKit(issue.key, kit);
   return {
@@ -431,13 +439,19 @@ async function executeCreateInterviewerSubtasks({ issueKey, kitOverride = null, 
   let skippedCount = 0;
   const linkWarnings = [];
 
+  const isConfluenceSourcedKit = kit.source?.type === 'confluence-page';
   for (const comp of kit.competencies) {
-    const expectedSummary = `[Interview] ${comp.name} — ${comp.interviewerRole}`.slice(0, 250);
+    // Never copy user-authored Confluence Custom Competency names or custom owner labels into Jira task summaries
+    const expectedSummary =
+      isConfluenceSourcedKit && comp.isCustom
+        ? `[Interview] Custom Competency #${comp.order || 1} — Assigned Interviewer`
+        : `[Interview] ${comp.name} — ${comp.interviewerRole}`.slice(0, 250);
 
     const alreadyAssigned = assignments.find(
       (a) =>
         a.competencyId === comp.id ||
-        (a.summary && a.summary.toLowerCase().includes(comp.name.toLowerCase()))
+        (a.summary && a.summary.toLowerCase() === expectedSummary.toLowerCase()) ||
+        (!comp.isCustom && a.summary && a.summary.toLowerCase().includes(comp.name.toLowerCase()))
     );
     if (alreadyAssigned && alreadyAssigned.issueKey) {
       skippedCount += 1;
@@ -734,7 +748,7 @@ export const panelResolvers = {
         ((issue.labels || []).includes('interview-loop-candidate') &&
           /Confluence\s+JD\s+Page\s+ID\s*:\s*\d+/i.test(issue.descriptionText || ''));
 
-      if (!kit && hasConfluenceAutoInitMarker && permissions.canEdit) {
+      if ((!kit || kit.pendingConfluenceJdId) && hasConfluenceAutoInitMarker && permissions.canEdit) {
         try {
           const built = await executeBuildInterviewKit({ issueKey: validKey, context });
           kit = built.kit;
@@ -1167,9 +1181,10 @@ export const panelResolvers = {
   },
 
   /**
-   * Project-Admin data-subject erasure/anonymization resolver (zero new scopes):
-   * Replaces a specified Atlassian `accountId` in stored KVS decision records for this issue
-   * with `'ERASED_USER'` while preserving the immutable hiring decision & timestamp.
+   * Project-Admin privacy cleanup & account anonymization resolver (zero new scopes):
+   * Anonymizes a specified Atlassian `accountId` -> `'ERASED_USER'` across stored KVS decision
+   * records for this issue (checking both prefix query AND strongly consistent direct keys)
+   * and optionally purges any pre-v3 legacy cached `memo:<issueKey>`.
    */
   async anonymizeApproverAccount({ payload, context }) {
     try {
@@ -1180,14 +1195,17 @@ export const panelResolvers = {
         return {
           ok: false,
           forbidden: true,
-          error: 'Permission denied: Jira Project Administrator permission is required to anonymize stored approver account references.'
+          error: 'Permission denied: Jira Project Administrator permission is required for privacy cleanup and account anonymization.'
         };
       }
       const targetAccountId = String(payload?.targetAccountId || '').trim();
-      if (!targetAccountId) {
-        return { ok: false, error: 'targetAccountId is required.' };
+      const purgeLegacyMemo = payload?.purgeLegacyMemo !== false;
+      if (!targetAccountId && !purgeLegacyMemo) {
+        return { ok: false, error: 'Provide a targetAccountId to anonymize or enable purgeLegacyMemo.' };
       }
-      return await anonymizeApproverAccountInIssueDecisions(issueKey, targetAccountId);
+      return await anonymizeApproverAccountInIssueDecisions(issueKey, targetAccountId, {
+        purgeLegacyMemo
+      });
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -1249,9 +1267,9 @@ export const panelResolvers = {
         versionMessage: `Published Interview Kit for ${issue.key}`
       });
 
+      // Store operational page ID/path metadata ONLY in KVS (never persist candidate-bearing titles)
       const kitPageRecord = {
         pageId: page.id,
-        title: page.title,
         spaceId: page.spaceId,
         parentId: page.parentId || null,
         webUrlPath: page.webUrlPath,
@@ -1360,7 +1378,8 @@ export const panelResolvers = {
           ? 'Re-Review Required'
           : 'Draft';
 
-      const title = `Hiring Decision Brief: ${issue.summary} (${issue.key})`.slice(0, 250);
+      // Omit candidate personal name from Confluence page title (visible in space sidebars) and KVS record
+      const title = `Hiring Decision Brief (${issue.key})`.slice(0, 250);
       const htmlBody = buildDecisionBriefConfluenceHtml({
         kit,
         memo,
@@ -1382,7 +1401,6 @@ export const panelResolvers = {
 
       const decisionPageRecord = {
         pageId: page.id,
-        title: page.title,
         spaceId: page.spaceId,
         parentId: page.parentId || null,
         webUrlPath: page.webUrlPath,
@@ -1793,6 +1811,59 @@ export const hubResolvers = {
             }
           : null,
         candidates: seededCandidates
+      };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
+  /**
+   * Project-Admin multi-issue privacy cleanup resolver (zero new scopes):
+   * Runs account anonymization and/or pre-v3 legacy `memo:` purge across scanned issues in the project.
+   */
+  async runProjectPrivacyCleanup({ payload, context }) {
+    try {
+      requireAuthenticatedAccountId(context);
+      const projectKey = String(context?.extension?.project?.key || '').trim();
+      if (!projectKey) {
+        return { ok: false, error: 'Could not determine Jira project key from trusted project page context.' };
+      }
+      const perms = await getUserProjectPermissions(projectKey);
+      if (!perms.canBrowse || !perms.canAdminister) {
+        return {
+          ok: false,
+          forbidden: true,
+          error: `Permission denied: Jira Project Administrator permission in ${projectKey} is required for project-wide privacy cleanup.`
+        };
+      }
+      const targetAccountId = String(payload?.targetAccountId || '').trim();
+      const purgeLegacyMemos = payload?.purgeLegacyMemos !== false;
+      if (!targetAccountId && !purgeLegacyMemos) {
+        return { ok: false, error: 'Provide a targetAccountId to anonymize or enable purgeLegacyMemos.' };
+      }
+      const scanLimit = 50;
+      const rawIssues = await searchJiraIssues(`project = "${projectKey}" ORDER BY updated DESC`, { maxResults: scanLimit });
+      let totalAnonymizedRecords = 0;
+      let totalLegacyMemosPurged = 0;
+      const affectedIssueKeys = [];
+      for (const issue of rawIssues) {
+        const res = await anonymizeApproverAccountInIssueDecisions(issue.key, targetAccountId, {
+          purgeLegacyMemo: purgeLegacyMemos
+        });
+        totalAnonymizedRecords += res.anonymizedRecordCount;
+        if (res.legacyMemoPurged) totalLegacyMemosPurged += 1;
+        if (res.matchedAnyRecord) affectedIssueKeys.push(issue.key);
+      }
+      return {
+        ok: true,
+        projectKey,
+        scannedIssueCount: rawIssues.length,
+        scanMayBeTruncated: rawIssues.length >= scanLimit,
+        totalAnonymizedRecords,
+        totalLegacyMemosPurged,
+        affectedIssueKeys,
+        consistencyNote:
+          'Scanned up to 50 recent project issues; direct decision keys checked with strong consistency.'
       };
     } catch (error) {
       return { ok: false, error: error.message };

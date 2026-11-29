@@ -955,7 +955,7 @@ export function generateInterviewKit({
   });
 
   return {
-    kitVersion: '2.0.0',
+    kitVersion: '2.1.0',
     catalogSize: COMPETENCY_CATALOG.length,
     customCompetencyCount: customParsed.length,
     generatedAt: new Date().toISOString(),
@@ -967,8 +967,7 @@ export function generateInterviewKit({
     source: {
       type: sourceType,
       ref: sourceRef || issueKey || 'manual',
-      title: sourceTitle || resolvedRoleTitle,
-      excerpt: cleanText.slice(0, 320)
+      title: sourceType === 'jira-description' ? (issueKey || 'Jira Issue') : (sourceTitle || resolvedRoleTitle)
     },
     roleHighlights: highlights,
     scoringScale: {
@@ -979,6 +978,6 @@ export function generateInterviewKit({
     },
     competencies,
     doNotAsk: tailoredDoNotAsk,
-    dataResidency: 'Stored strictly inside Atlassian (Forge KVS + Jira issue property). Zero external egress.'
+    dataResidency: 'Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written). Zero direct external egress.'
   };
 }

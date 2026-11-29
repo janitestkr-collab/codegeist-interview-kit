@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Badge,
   Box,
   Button,
+  Checkbox,
   DynamicTable,
   EmptyState,
   Heading,
@@ -22,6 +23,7 @@ import ForgeReconciler, {
   Spinner,
   Stack,
   Text,
+  Textfield,
   useProductContext,
   xcss
 } from '@forge/react';
@@ -95,6 +97,11 @@ const ProjectHubApp = () => {
   const [selectedSpaceOption, setSelectedSpaceOption] = useState(null);
   const [includeAllProjectIssues, setIncludeAllProjectIssues] = useState(false);
 
+  // Project-Admin multi-issue privacy cleanup modal
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [privacyAccountId, setPrivacyAccountId] = useState('');
+  const [purgeProjectLegacyMemos, setPurgeProjectLegacyMemos] = useState(true);
+
   const loadHub = async (includeAll = includeAllProjectIssues) => {
     setLoading(true);
     setErrorMsg(null);
@@ -149,6 +156,33 @@ const ProjectHubApp = () => {
     } catch (err) {
       setShowDemoModal(false);
       setErrorMsg(err?.message || 'Error loading sample hiring loop.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunProjectPrivacyCleanup = async () => {
+    setBusy(true);
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await invoke('runProjectPrivacyCleanup', {
+        targetAccountId: privacyAccountId.trim(),
+        purgeLegacyMemos: purgeProjectLegacyMemos === true
+      });
+      setShowPrivacyModal(false);
+      if (!res?.ok) {
+        setErrorMsg(res?.error || 'Could not complete project privacy cleanup.');
+      } else {
+        setPrivacyAccountId('');
+        setNotice(
+          `Project privacy cleanup scanned ${res.scannedIssueCount} issue(s) in ${res.projectKey}: anonymized ${res.totalAnonymizedRecords} decision record(s), purged ${res.totalLegacyMemosPurged} legacy memo(s).`
+        );
+        await loadHub();
+      }
+    } catch (err) {
+      setShowPrivacyModal(false);
+      setErrorMsg(err?.message || 'Error running project privacy cleanup.');
     } finally {
       setBusy(false);
     }
@@ -365,6 +399,15 @@ const ProjectHubApp = () => {
                     {includeAllProjectIssues ? 'Show Hiring Candidates Only' : 'Show All Project Issues'}
                   </Button>
                 ) : null}
+                {state?.permissions?.canAdminister ? (
+                  <Button
+                    appearance="subtle"
+                    isDisabled={busy}
+                    onClick={() => setShowPrivacyModal(true)}
+                  >
+                    Admin Privacy Cleanup
+                  </Button>
+                ) : null}
                 <Button appearance="default" isDisabled={busy} onClick={() => loadHub()}>
                   Refresh
                 </Button>
@@ -520,6 +563,49 @@ const ProjectHubApp = () => {
                 </Button>
                 <Button appearance="primary" isDisabled={busy} onClick={handleLoadSampleLoop}>
                   {busy ? 'Creating Demo Loop...' : 'Confirm & Load Demo Loop'}
+                </Button>
+              </ModalFooter>
+            </Modal>
+          ) : null}
+        </ModalTransition>
+
+        {/* Project Admin Multi-Issue Privacy Cleanup Modal */}
+        <ModalTransition>
+          {showPrivacyModal ? (
+            <Modal onClose={() => (!busy ? setShowPrivacyModal(false) : null)} width="medium">
+              <ModalHeader>
+                <ModalTitle>Project Admin: Privacy Cleanup ({state?.projectKey})</ModalTitle>
+              </ModalHeader>
+              <ModalBody>
+                <Stack space="space.150">
+                  <SectionMessage appearance="information" title="Scope: Latest 50 Issues in Project">
+                    <Text>
+                      Replaces a specified Atlassian accountId with &quot;ERASED_USER&quot; (and removes legacy cached display names) across stored KVS decision records while preserving hiring decisions, and optionally purges pre-v3 cached memo records.
+                    </Text>
+                  </SectionMessage>
+                  <Box>
+                    <Label labelFor="hub-privacy-acct-id">Atlassian accountId to Anonymize (Optional)</Label>
+                    <Textfield
+                      id="hub-privacy-acct-id"
+                      value={privacyAccountId}
+                      onChange={(e) => setPrivacyAccountId(e.target.value)}
+                      placeholder="e.g. 712020:..."
+                    />
+                  </Box>
+                  <Checkbox
+                    id="hub-privacy-purge-legacy"
+                    label="Purge pre-v3 cached memo:<issueKey> KVS records across scanned issues"
+                    isChecked={purgeProjectLegacyMemos}
+                    onChange={(e) => setPurgeProjectLegacyMemos(Boolean(e?.target?.checked))}
+                  />
+                </Stack>
+              </ModalBody>
+              <ModalFooter>
+                <Button appearance="subtle" isDisabled={busy} onClick={() => setShowPrivacyModal(false)}>
+                  Cancel
+                </Button>
+                <Button appearance="primary" isDisabled={busy} onClick={handleRunProjectPrivacyCleanup}>
+                  {busy ? 'Running Cleanup...' : 'Run Project Privacy Cleanup'}
                 </Button>
               </ModalFooter>
             </Modal>
