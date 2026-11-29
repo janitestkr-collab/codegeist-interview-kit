@@ -299,7 +299,7 @@ const App = () => {
             ? ` (${res.auditCommentError})`
             : '';
         setNotice(
-          `Human decision "${res.approval.decision.replace(/_/g, ' ')}" appended to immutable audit trail (#${res.approval.sequence}) on ${state?.issue?.key}.${auditCommentMsg}`
+          `Human decision "${res.approval.decision.replace(/_/g, ' ')}" recorded immutably for this evidence version on ${state?.issue?.key}.${auditCommentMsg}`
         );
         await loadState();
       }
@@ -1181,6 +1181,14 @@ const App = () => {
                       </SectionMessage>
                     ) : null}
 
+                    {state?.legacyPropertyReadError ? (
+                      <SectionMessage appearance="warning" title="Legacy Jira Property Temporarily Unreadable">
+                        <Text>
+                          Could not check pre-v3 Jira issue property ({state.legacyPropertyReadError}). Existing Jira properties were not modified.
+                        </Text>
+                      </SectionMessage>
+                    ) : null}
+
                     {legacyUnverifiedApproval ? (
                       <SectionMessage
                         appearance="warning"
@@ -1329,6 +1337,14 @@ const App = () => {
                           onChange={(e) => setPostAuditComment(Boolean(e?.target?.checked))}
                         />
 
+                        {approval && approvalIsCurrent && !memoIsStale ? (
+                          <SectionMessage appearance="information" title="Decision Already Recorded For This Evidence Version">
+                            <Text>
+                              An immutable human decision ({approval.decision.replace(/_/g, ' ')}) is already recorded for this exact evidence fingerprint. Add new debrief or interviewer feedback comments to Jira and click &quot;Analyze Feedback &amp; Draft Memo&quot; if a new decision round is needed.
+                            </Text>
+                          </SectionMessage>
+                        ) : null}
+
                         <Button
                           appearance="primary"
                           isDisabled={
@@ -1336,6 +1352,7 @@ const App = () => {
                             !permissions.canApproveHiring ||
                             memoIsStale ||
                             memo?.commentsTruncated ||
+                            Boolean(approval && approvalIsCurrent && !memoIsStale) ||
                             (requiresGovernanceAck && !acknowledgeFlags)
                           }
                           onClick={handleRecordApproval}

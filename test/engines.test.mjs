@@ -251,7 +251,31 @@ test('confluenceFormatter escapes XML, embeds ownership markers, minimizes PII, 
   });
   assert.match(subtaskDesc, /Parent Candidate Issue: HIRE-1/);
   assert.match(subtaskDesc, /1-4 Anchored Scoring Rubric/);
-  assert.match(subtaskDesc, /JD-Anchored Probe:/);
+  assert.match(subtaskDesc, /Confluence Page ID 3538952/, 'Confluence-sourced tasks link to source page instead of copying raw JD excerpts');
+  assert.doesNotMatch(subtaskDesc, /JD-Anchored Probe:/, 'Confluence-sourced tasks must not copy Confluence JD excerpts into Jira tasks');
+
+  const jiraOnlyKit = generateInterviewKit({
+    roleTitle: 'Clinic Operations Coordinator',
+    jdText: CLINIC_JD_HTML,
+    sourceType: 'jira-description',
+    sourceRef: 'HIRE-1',
+    issueKey: 'HIRE-1'
+  });
+  const jiraSubtaskDesc = buildSubtaskDescription({
+    kit: jiraOnlyKit,
+    competency: jiraOnlyKit.competencies[0],
+    parentIssueKey: 'HIRE-1',
+    candidateName: 'Priya Nair'
+  });
+  assert.match(jiraSubtaskDesc, /JD-Anchored Probe:/);
+  const fallbackTaskDesc = buildSubtaskDescription({
+    kit: jiraOnlyKit,
+    competency: jiraOnlyKit.competencies[0],
+    parentIssueKey: 'HIRE-1',
+    candidateName: 'Priya Nair',
+    isFallbackLinkedTask: true
+  });
+  assert.doesNotMatch(fallbackTaskDesc, /Priya Nair/, 'Fallback linked Tasks must omit parent candidate summary when security inheritance is not guaranteed');
 });
 
 test('Improvement 4 + G3: 12-competency catalog generates non-clinic kits for Sales, HR, Finance, Support, and Marketing without safety false positives', () => {

@@ -175,7 +175,7 @@ export function buildDecisionBriefConfluenceHtml({
             .map((ev) => `<li><strong>${escapeXml(aliasInterviewer(ev.interviewer))}:</strong> ${escapeXml(sanitizeConfluenceText(ev.quote))}</li>`)
             .join('')}</ul>`
         : '<em>No observable behavioural evidence recorded yet.</em>';
-      return `<tr><td><strong>${escapeXml(row.competencyName)}</strong><br/><em>Owner: ${escapeXml(row.interviewerRole)}</em></td><td>${escapeXml(row.status)}</td><td>${scoreCell}</td><td>${evidenceCell}</td></tr>`;
+      return `<tr><td><strong>${escapeXml(sanitizeConfluenceText(row.competencyName))}</strong><br/><em>Owner: ${escapeXml(sanitizeConfluenceText(row.interviewerRole))}</em></td><td>${escapeXml(row.status)}</td><td>${scoreCell}</td><td>${evidenceCell}</td></tr>`;
     })
     .join('');
 
@@ -215,7 +215,7 @@ export function buildDecisionBriefConfluenceHtml({
     ? `<h2>Recommended Follow-Up Questions</h2><ul>${memo.recommendedFollowUpQuestions
         .map(
           (q) =>
-            `<li><strong>${escapeXml(q.competencyName)} (${escapeXml(q.reason)}):</strong> ${escapeXml(q.question)}</li>`
+            `<li><strong>${escapeXml(sanitizeConfluenceText(q.competencyName))} (${escapeXml(q.reason)}):</strong> ${escapeXml(sanitizeConfluenceText(q.question))}</li>`
         )
         .join('')}</ul>`
     : '';
@@ -261,16 +261,25 @@ export function buildDecisionBriefConfluenceHtml({
 /**
  * Build a clear, actionable Jira Sub-task description for a single competency interviewer.
  */
-export function buildSubtaskDescription({ kit, competency, parentIssueKey, candidateName = '' }) {
+export function buildSubtaskDescription({ kit, competency, parentIssueKey, candidateName = '', isFallbackLinkedTask = false }) {
+  const isConfluenceSourced = kit?.source?.type === 'confluence-page';
+  const sourceLine = isConfluenceSourced
+    ? `Source Job Description: Confluence Page ID ${kit.source.ref} (open in Confluence with authorized access for role-specific context)`
+    : null;
+  // Preserve source visibility: never copy Confluence JD excerpts into Jira sub-tasks or fallback Tasks,
+  // and omit candidate summary on fallback linked Tasks that may not inherit parent issue security levels.
   const lines = [
     `[INTERVIEWER ASSIGNMENT — ${competency.name}]`,
     `Parent Candidate Issue: ${parentIssueKey}`,
-    candidateName ? `Candidate: ${candidateName}` : null,
-    `Role: ${kit?.roleTitle || 'Hiring Role'}`,
+    !isFallbackLinkedTask && candidateName ? `Candidate: ${candidateName}` : null,
+    !isConfluenceSourced ? `Role: ${kit?.roleTitle || 'Hiring Role'}` : null,
     `Suggested Interviewer Role: ${competency.interviewerRole}`,
+    sourceLine,
     '',
     `Competency Focus: ${competency.summary}`,
-    competency.roleSpecificProbe ? competency.roleSpecificProbe : null,
+    !isConfluenceSourced && !isFallbackLinkedTask && competency.roleSpecificProbe
+      ? competency.roleSpecificProbe
+      : null,
     '',
     '1. STAR Behavioural Questions to Ask:'
   ].filter((l) => l !== null);
