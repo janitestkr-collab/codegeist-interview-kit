@@ -13,7 +13,7 @@ Structured interview kits, evidence-quality audits, and human-accountable hiring
 
 Small clinics (pediatric, dental, family care), childcare centres, and lean business teams often coordinate hiring directly in Confluence and Jira without a dedicated ATS. Ad-hoc interview questions and subjective debrief notes (*"seemed nice"*, *"good energy"*, *"natural fit"*) can let key job competencies go unscored, hide interviewer score disagreements, or lead to protected-characteristic commentary.
 
-## What It Does (Development v3.5.0)
+## What It Does (Development v3.5.1)
 
 1. **Dynamic JD Parsing, 12-Competency Business Catalog & Custom Competencies (`kitEngine.js`):**
    - Reads a Confluence job description page (or Jira issue description) under the invoking user's permissions (`api.asUser()`), re-verifying Confluence JD read access and comparing its live normalized content hash on every read, memo analysis, task creation, and publish so users without source page access cannot view cached JD derivatives.
@@ -30,7 +30,7 @@ Small clinics (pediatric, dental, family care), childcare centres, and lean busi
    - Includes **Project Administrator Privacy Cleanup UI** in both **Hiring Loop Hub** (up to 50 recent issues) and **Issue Panel Tab 3** (accessible even on legacy v2 issues before drafting a new memo) to anonymize a target `accountId` → `ERASED_USER`, clear legacy cached `reviewerName`, and purge pre-v3 `memo:<issueKey>` records, failing explicitly (`FAILED_UNAVAILABLE`) on storage outages rather than showing 0 records.
 4. **Bidirectional Jira ↔ Confluence Workflow (`confluence:contentAction` + Tasks + Fail-Closed Publishing):**
    - **Confluence Entry:** From any Confluence JD page (`••• → Apps → Start Hiring Loop in Jira`), creates a linked Jira candidate issue. The role field defaults to a generic label derived from the detected workplace (for example `Hiring Role (Small Clinic & Healthcare Operations)`), and a role equal to the JD page title is never copied into the Jira summary or description whose kit auto-initializes in Jira storage on first open (with retryable `pendingConfluenceJdId` if the first opener lacked Confluence JD access).
-   - **Role-Based Interview Tasks:** 1-click creation of 4 Jira sub-tasks (with `Task` + `Relates` link fallback restored via `issuelinks` across Panel and Hub; idempotent on sequential reruns). KVS `subtasks:<issueKey>` stores operational IDs only. For Confluence-sourced kits and fallback linked Tasks, custom competencies never copy user-authored custom names, owners, descriptions, `lookFor` criteria, or JD excerpts into Jira tasks—emitting standardized generic prompts (`Custom Competency #N`) plus a plain-text source Page ID reference; structured feedback on Confluence custom competencies also posts as `Custom Competency #N (score/4)` so comments score accurately without leaking custom JD titles.
+   - **Role-Based Interview Tasks:** 1-click creation of 4 Jira sub-tasks (with `Task` + `Relates` link fallback restored via `issuelinks` across Panel and Hub; idempotent on sequential reruns). KVS `subtasks:<issueKey>` stores operational IDs only. For Confluence-sourced kits and fallback linked Tasks, custom competencies never copy user-authored custom names, owners, descriptions, `lookFor` criteria, or JD excerpts into Jira tasks—emitting standardized generic prompts (`Custom Competency #N [CC-XXXXXXXX]`) plus a plain-text source Page ID reference; structured feedback on Confluence custom competencies also posts as `Custom Competency #N [CC-XXXXXXXX] (score/4)` so comments score on the right competency without leaking custom JD titles.
    - **Fail-Closed Confluence Publishing:** Publishes Interview Kits and point-in-time Decision Briefs (titled `Hiring Decision Brief (<issueKey>)`, omitting candidate personal names from page titles and KVS `published:<issueKey>`) only into an explicitly selected Confluence space and optional restricted parent page. Within the same space on an app-owned page, aborts without mutating or creating pages if the existing page cannot be verified (`404`/`403`/error) or if the selected parent page differs from the existing page's parent.
 5. **One Decision Model for Every Surface (`docs/DECISION_MODEL.md`):**
    - Auto-decisions are permanently disabled. Server verifies caller authentication, Jira `EDIT_ISSUES` + (`TRANSITION_ISSUES` or `ADMINISTER_PROJECTS`) permissions, non-spoofable signer resolution (`/rest/api/3/myself`), mandatory `expectedMemoFingerprint`, strict decision allowlists, and an explicit accountability checkbox before `PROCEED_TO_OFFER` when flags remain unresolved.
@@ -40,7 +40,7 @@ Small clinics (pediatric, dental, family care), childcare centres, and lean busi
    - Exposes `build-interview-kit`, `analyze-candidate-feedback`, and `get-interview-kit` to Rovo Agent and `rovo:mcp` (`app.rovo` metadata included for 2027-01-05 compliance).
    - **Data Boundary:** Zero direct third-party API calls (`Runs on Atlassian` eligible). Optional Rovo and external MCP clients remain governed by their own terms and plan/credit availability.
 
-### Decision State Machine (`v3.5.0`, full definition in `docs/DECISION_MODEL.md`)
+### Decision State Machine (`v3.5.1`, full definition in `docs/DECISION_MODEL.md`)
 
 ```mermaid
 stateDiagram-v2
@@ -68,7 +68,7 @@ stateDiagram-v2
 - `src/services/atlassianService.js` — User-scoped (`api.asUser()`) Jira v3 & Confluence v2 client, `/rest/api/3/mypermissions` checks, paginated comment fetcher, email-stripped KVS persistence, append-only decision log (`decision:<issueKey>:log-NNNNNN` + PII-free `decision-head:<issueKey>`), fail-explicit KVS read/cleanup error handling, zero Jira property writes since `v3.2.0` (read-only legacy inspection), and fail-closed Confluence publisher.
 - `src/index.js` — Auth-hardened Forge resolvers (`panelHandler`, `hubHandler`, `confluenceActionHandler`) and shared Rovo/MCP action handlers.
 - `src/frontend/` — Native UI Kit v12 frontends (`index.jsx`, `projectHub.jsx`, `confluenceAction.jsx`) showing latest decision, legacy references, unavailable states, and Issue/Project Admin Privacy Cleanup controls (accessible even before drafting a new memo).
-- `test/audit-scenarios.test.mjs` — **25 audit scenario tests** replaying every failure scenario from the six independent audits (G3 → G3f) literally, plus a v2.0.0 production-data fixture (`test/fixtures/`).
+- `test/audit-scenarios.test.mjs` — **30 audit scenario tests** replaying every failure scenario from the independent audits (G3 → G3g) literally, plus a v2.0.0 production-data fixture and a v3.5.0 decision fixture (`test/fixtures/`).
 - `test/engines.test.mjs` & `test/resolvers.test.mjs` — **47 automated offline Node unit tests** (`api.asUser()`-only mock, shared with the audit suite via `test/support/mockAtlassian.mjs`) including a 32-combination property-based fault-injection matrix, live JD criteria invalidation across all 4 surfaces, `Custom Competency #1 (3/4)` score recovery & structured-feedback privacy, zero-email KVS verification, `503_after` pointer repair, KVS outage fail-explicit tests, fail-closed Confluence parent/404 checks, and Issue/Project Admin privacy cleanup.
 
 ---
@@ -100,11 +100,11 @@ Open any Jira project → click **Hiring Loop Hub** in the project navigation �
 
 ## Assumptions and Known Limitations
 
-### What Is Guaranteed (offline tests: 72/72 — 47 unit + 25 audit scenarios)
+### What Is Guaranteed (offline tests: 77/77 — 47 unit + 30 audit scenarios)
 - **Zero direct third-party egress & least privilege:** `manifest.yml` declares 7 minimal Jira/Confluence/storage scopes and zero `permissions.external` or webtriggers (`Runs on Atlassian` eligible). All Jira and Confluence API calls execute strictly as the invoking user (`api.asUser()`).
 - **One latest decision, read the same way everywhere:** The latest decision is the newest log entry (commit order). Issue Panel, Hiring Loop Hub, `get-interview-kit`, and newly published Decision Briefs show that same decision and status; an older decision never becomes current again, even when the evidence returns to what it saw.
 - **Criteria-bound approvals:** Editing JD evaluation criteria (including live Confluence JD pages) or unrestricted Jira comments immediately invalidates the latest decision on all surfaces, and a new approval is refused until the kit is refreshed from the current JD. Storage read errors show `UNAVAILABLE` (never "0 decisions" or "Draft"), block recording before any write, block Decision Brief publishing, and make cleanup report `FAILED_UNAVAILABLE`.
-- **Stable score attribution:** Structured feedback and interviewer tasks use title-free `[CC-XXXXXXXX]` references, so reordering or deleting JD custom rows never moves an existing score; ambiguous number-only references are listed for re-review instead of being scored.
+- **Stable score attribution:** Structured feedback and interviewer tasks use title-free `[CC-XXXXXXXX]` references, so reordering or deleting JD custom rows never moves an existing score; number-only references that are ambiguous or point at a missing position are listed for re-review instead of being scored, and ambiguous positions are part of the evidence fingerprint.
 - **Minimal KVS storage:** No email address (ASCII or internationalized), raw JD excerpt, custom-criteria sentence, schedule free text, title-derived task id, cached interviewer quote, or Jira issue property write (since `v3.2.0`) is stored by `v3.5.0`. Admin cleanup also removes email addresses left in rationales by earlier versions.
 
 ### What Is Not Guaranteed / Explicit Scope Limits

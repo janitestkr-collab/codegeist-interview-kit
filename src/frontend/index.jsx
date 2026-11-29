@@ -1164,7 +1164,7 @@ const App = () => {
                   >
                     <Text>
                       {legacyUnverifiedApproval.source === 'legacy-v2-jira-property-readonly'
-                        ? `Read directly (read-only) from original pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}). Never modified by v3.4 and not treated as a verified KVS decision.`
+                        ? `Read directly (read-only) from original pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}). Never modified by v3.5 and not treated as a verified KVS decision.`
                         : `Preserved separately from a pre-v3 Jira issue property (${legacyUnverifiedApproval.approvedAt || 'unknown time'}) for historical reference and not treated as a verified KVS decision.`}
                     </Text>
                   </SectionMessage>

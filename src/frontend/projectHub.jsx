@@ -367,13 +367,15 @@ const ProjectHubApp = () => {
                 <Text size="small">
                   Compare candidate evidence coverage, vague-note coaching flags, calibration splits, and human decisions across this project — no direct external API calls (stored in Forge KVS and Jira/Confluence).
                 </Text>
-                <Text size="small">
-                  Scanned latest {state?.scannedIssueCount ?? 0} issue(s) (limit {state?.scanLimit || 50}
-                  {state?.scanMayBeTruncated ? ' — more issues exist in Jira' : ''})
-                  {state?.nonCandidateIssueCount > 0
-                    ? ` · ${state.nonCandidateIssueCount} non-hiring project issue(s) hidden`
-                    : ''}
-                </Text>
+                {state ? (
+                  <Text size="small">
+                    Scanned latest {state.scannedIssueCount ?? 0} issue(s) (limit {state.scanLimit || 50}
+                    {state.scanMayBeTruncated ? ' — more issues exist in Jira' : ''})
+                    {state.nonCandidateIssueCount > 0
+                      ? ` · ${state.nonCandidateIssueCount} non-hiring project issue(s) hidden`
+                      : ''}
+                  </Text>
+                ) : null}
               </Stack>
               <Inline space="space.100" shouldWrap>
                 <Button

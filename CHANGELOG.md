@@ -2,6 +2,13 @@
 
 All notable changes to **Interview Loop Kit** are documented here.
 
+## [3.5.1] - 2026-11-29 (development, Forge version 3.6.0 — G3g hardening before production)
+- **Fingerprint covers ambiguous positions:** `computeEvidenceFingerprint` now includes `ambiguousCompetencyNumbers` when the list is non-empty, so an approval backed by a number-only reference becomes stale when that number turns ambiguous (e.g. JD rows swapped and swapped back). Kits without ambiguous positions keep their exact v3.5.0 fingerprint; decisions recorded by v3.5.0 stay current (pinned by `AUD-G3g-A2` with a v3.5.0-generated fixture).
+- **No keyword fallback for missing positions:** `Custom Competency #N` / `Competency #N` pointing at a position that does not exist is reported in `unresolvedCompetencyReferences` instead of being keyword-matched onto another competency.
+- **Project privacy cleanup status:** `runProjectPrivacyCleanup` reports `CLEANED` when it only removed old rationale emails or rewrote legacy task ids, and returns `totalRationaleEmailsScrubbed` / `totalLegacyTaskIdsNormalized`.
+- **Wording:** `SKILL.md` (kit stored in `@forge/kvs` only), `README.md` (`[CC-XXXXXXXX]` task/comment format), panel legacy note (v3.5), hub scan subtitle drawn only after a successful load.
+- Tests: 5 new G3g tests (A, A2, B, C, D; A/B/C/D failed on v3.5.0) → **77/77 pass**.
+
 ## [3.5.0] - 2026-11-29 (development — G3f Remediation: One Decision Model, Tests First)
 ### Decision model (`docs/DECISION_MODEL.md`)
 - **Latest decision = newest log entry.** Decisions are appended to `decision:<issueKey>:log-NNNNNN` (one `FAIL_IF_EXISTS` write per slot) with a PII-free `decision-head:<issueKey>`; readers find the newest slot with direct reads only (head + forward probe). Only that decision is compared with the live evidence fingerprint, so an older offer can no longer replace a newer "Do Not Proceed" when the evidence reverts, and a re-review decision can be recorded on reverted evidence.

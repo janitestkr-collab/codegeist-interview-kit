@@ -12,7 +12,7 @@ Use this skill with any MCP-compatible agent (Rovo Studio, Claude Desktop, Curso
 1. **`build-interview-kit`** (`CREATE`)
    - **Inputs:** `issueKey` (required, e.g., `HIRE-1`), optional `confluencePageId`, `confluencePageTitle`, `roleTitle`.
    - **When to call:** Before interviews begin, to turn a Confluence job description page (or Jira hiring issue description) into 4 role-grounded competencies, 2 STAR behavioural questions + follow-ups per competency, a 1–4 anchored scoring rubric, and 6 Do-Not-Ask protected-characteristics guardrails.
-   - **Persistence:** Stores the structured kit inside Atlassian (`@forge/kvs` + Jira issue property `interview-loop-kit`).
+   - **Persistence:** Stores the structured kit inside Atlassian Forge storage (`@forge/kvs`); no Jira issue property is written.
 
 2. **`analyze-candidate-feedback`** (`UPDATE`)
    - **Inputs:** `issueKey` (required), optional `postDraftComment` (boolean, default `false`).

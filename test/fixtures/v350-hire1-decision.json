@@ -1,0 +1,280 @@
+{
+  "generatedBy": "v3.5.0 (0dfebd1) resolvers on the default fictional mock environment (HIRE-1 demo comments, Confluence page 55501)",
+  "evidenceFingerprint": "53fde42c2dbfaaa7473cbc14a6ccc8f9e3b37c36983ab5fa1b712120ff2c66b2",
+  "kvs": {
+    "kit:HIRE-1": {
+      "kitVersion": "2.3.0",
+      "catalogSize": 12,
+      "customCompetencyCount": 0,
+      "generatedAt": "2026-11-29T02:27:00.201Z",
+      "issueKey": "HIRE-1",
+      "roleTitle": "Job Description: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)",
+      "workplaceSetting": "Small Clinic & Healthcare Operations",
+      "detectedTools": [
+        "EHR",
+        "HIPAA"
+      ],
+      "scheduleSignal": "7:30am-4:00pm, weekdays, opening shift",
+      "source": {
+        "type": "confluence-page",
+        "ref": "55501",
+        "title": "Job Description: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)",
+        "contentHash": "0a7229622981fdf49dcabc9094c12db6d370364cec1fcf529840482cf0d3004b"
+      },
+      "scoringScale": {
+        "1": "1 - Below Bar (Concern / No Evidence)",
+        "2": "2 - Developing (Partial / Needs Heavy Coaching)",
+        "3": "3 - Meets Bar (Solid, Independent Execution)",
+        "4": "4 - Exceeds Bar (Strong Role Model / Multiplier)"
+      },
+      "competencies": [
+        {
+          "id": "scheduling-records-operations",
+          "order": 1,
+          "isCustom": false,
+          "name": "Scheduling, Documentation & Detail Accuracy",
+          "interviewerRole": "Operations / Admin Coordinator",
+          "summary": "Maintains accurate records, schedules, and shift handoffs with minimal errors across competing priorities. Anchored to JD signals: schedul, intake, ehr, chart.",
+          "matchedKeywords": [
+            "schedul",
+            "intake",
+            "ehr",
+            "chart",
+            "insurance verification",
+            "attendance"
+          ],
+          "roleSpecificProbe": "JD-Anchored Probe: Focus on JD signals (schedul, intake, ehr) for Scheduling, Documentation & Detail Accuracy (JD tools/standards: EHR, HIPAA)—ask for a concrete end-to-end past example.",
+          "questions": [
+            {
+              "id": "scheduling-records-operations-q1",
+              "prompt": "Describe a shift where multiple urgent tasks hit at once—such as check-ins, phone calls, schedule changes, and required logs. How did you decide what to handle first?",
+              "followUps": [
+                "What system or checklist did you use so nothing slipped through the cracks?",
+                "Was there an error or near-miss, and how did you catch it?"
+              ],
+              "lookFor": "Explicit triage criteria (urgency/safety first), repeatable tracking method, clean handoff notes."
+            },
+            {
+              "id": "scheduling-records-operations-q2",
+              "prompt": "Tell me about a documentation or scheduling mistake you caught—yours or a teammate’s. How did you fix it and update the records?",
+              "followUps": [
+                "How quickly did you notify affected people?",
+                "What habit or check did you add afterward to avoid repeating it?"
+              ],
+              "lookFor": "Ownership of errors, fast correction, concrete preventative habit."
+            }
+          ],
+          "rubric": {
+            "1": "Cannot explain a prioritization method, treats documentation as optional, or hides/minimizes mistakes.",
+            "2": "Manages routine tasks well but drops documentation or handoff accuracy when interruptions stack up.",
+            "3": "Triages calmly, keeps charts/logs/schedules accurate under load, and owns corrections promptly.",
+            "4": "Designs simple handoff templates or double-check routines that cut team scheduling/charting errors measurably."
+          }
+        },
+        {
+          "id": "safety-hygiene-compliance",
+          "order": 2,
+          "isCustom": false,
+          "name": "Safety, Hygiene & Protocol Adherence",
+          "interviewerRole": "Clinical / Room Lead",
+          "summary": "Follows safety, privacy, sanitation, and regulatory protocols consistently even during busy rush periods. Anchored to JD signals: allergy safety, safety checklist, hygiene, sanitiz.",
+          "matchedKeywords": [
+            "allergy safety",
+            "safety checklist",
+            "hygiene",
+            "sanitiz",
+            "infection",
+            "hipaa"
+          ],
+          "roleSpecificProbe": "JD-Anchored Probe: Focus on JD signals (allergy safety, safety checklist, hygiene) for Safety, Hygiene & Protocol Adherence (JD tools/standards: EHR, HIPAA)—ask for a concrete end-to-end past example.",
+          "questions": [
+            {
+              "id": "safety-hygiene-compliance-q1",
+              "prompt": "Tell me about a time you noticed a safety, hygiene, or privacy gap during a busy shift. What did you do right away and how did you prevent it from recurring?",
+              "followUps": [
+                "What specific protocol or checklist applied in that situation?",
+                "How did you document or escalate the issue to your lead or team?",
+                "What changed in the workflow afterward?"
+              ],
+              "lookFor": "Immediate risk containment, accurate incident documentation, proactive checklist follow-through without blaming."
+            },
+            {
+              "id": "safety-hygiene-compliance-q2",
+              "prompt": "Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?",
+              "followUps": [
+                "How did you communicate the brief wait to the patient, parent, or colleague?",
+                "Which steps did you refuse to skip, and why?"
+              ],
+              "lookFor": "Clear boundary on non-negotiable safety/privacy rules paired with calm, transparent communication."
+            }
+          ],
+          "rubric": {
+            "1": "Dismisses protocols as bureaucracy, admits cutting safety/privacy corners under pressure, or cannot give a concrete example.",
+            "2": "Follows checklists when reminded but relies on others to spot hazards or misses follow-up documentation.",
+            "3": "Consistently follows safety, hygiene, and privacy protocols independently; logs and escalates issues clearly.",
+            "4": "Proactively spots recurring hazards, improves team checklists/handoffs, and coaches peers calmly without friction."
+          }
+        },
+        {
+          "id": "patient-family-communication",
+          "order": 3,
+          "isCustom": false,
+          "name": "Empathetic Patient & Family Communication",
+          "interviewerRole": "Practice Manager / Centre Director",
+          "summary": "Communicates clearly, calmly, and empathetically with anxious patients, parents, or caregivers while setting realistic expectations. Anchored to JD signals: patient, parent, family, child.",
+          "matchedKeywords": [
+            "patient",
+            "parent",
+            "family",
+            "child",
+            "caregiver",
+            "front desk"
+          ],
+          "roleSpecificProbe": "JD-Anchored Probe: Focus on JD signals (patient, parent, family) for Empathetic Patient & Family Communication (JD tools/standards: EHR, HIPAA)—ask for a concrete end-to-end past example.",
+          "questions": [
+            {
+              "id": "patient-family-communication-q1",
+              "prompt": "Tell me about a time an anxious or upset parent, patient, or caregiver confronted you about a delay, billing issue, or care concern. Walk me through what you said and did.",
+              "followUps": [
+                "What exact words or actions helped lower the tension?",
+                "What concrete next step or timeline did you give them?",
+                "How did you follow up afterward so they felt heard?"
+              ],
+              "lookFor": "Active listening without defensiveness, specific de-escalation actions, clear expectation-setting, documented follow-up."
+            },
+            {
+              "id": "patient-family-communication-q2",
+              "prompt": "Give an example of when you had to explain a complex schedule, care routine, or policy to someone who seemed confused or overwhelmed.",
+              "followUps": [
+                "How did you check that they understood the key details?",
+                "What visual aid, written summary, or recap did you provide?"
+              ],
+              "lookFor": "Plain-language translation, checking for comprehension, respectful tone tailored to the listener."
+            }
+          ],
+          "rubric": {
+            "1": "Becomes defensive, blames the upset person, or gives only vague generalizations (\"I am just really friendly\").",
+            "2": "Remains polite but struggles to set clear next steps or immediately hands off routine concerns to a manager.",
+            "3": "Listens calmly, validates concerns, gives accurate next steps, and documents the outcome for the team.",
+            "4": "De-escalates tough conversations with empathy and precision, closes the loop proactively, and builds lasting family/patient trust."
+          }
+        },
+        {
+          "id": "team-handoffs-reliability",
+          "order": 4,
+          "isCustom": false,
+          "name": "Team Handoffs, Reliability & Coaching",
+          "interviewerRole": "Peer Team Member",
+          "summary": "Shows up reliably, hands off cleanly across shifts, and handles peer disagreements constructively. Anchored to JD signals: assistant, nurse, clinician, shift handoff.",
+          "matchedKeywords": [
+            "assistant",
+            "nurse",
+            "clinician",
+            "shift handoff",
+            "handoff",
+            "shift"
+          ],
+          "roleSpecificProbe": "JD-Anchored Probe: Focus on JD signals (assistant, nurse, clinician) for Team Handoffs, Reliability & Coaching (JD tools/standards: EHR, HIPAA)—ask for a concrete end-to-end past example.",
+          "questions": [
+            {
+              "id": "team-handoffs-reliability-q1",
+              "prompt": "Tell me about a time a teammate was overwhelmed or disagreed with you about how to handle a routine during a busy day. How did you work through it?",
+              "followUps": [
+                "How did you raise the issue without escalating tension in front of patients or children?",
+                "What agreement did you reach, and how did it hold up the next week?"
+              ],
+              "lookFor": "Private, respectful feedback; shared focus on patient/child outcomes; concrete working agreement."
+            },
+            {
+              "id": "team-handoffs-reliability-q2",
+              "prompt": "Describe how you prepare a shift handoff or cover for an unexpected absence so the next person can step in smoothly.",
+              "followUps": [
+                "What exact details do you always include in your handoff?",
+                "Give an example where your handoff prevented a mix-up."
+              ],
+              "lookFor": "Structured written/verbal handoff discipline, dependable coverage mindset, zero drama."
+            }
+          ],
+          "rubric": {
+            "1": "Avoids direct team communication, vents in front of clients/families, or leaves shift gaps undocumented.",
+            "2": "Helpful when asked directly, but handoffs are inconsistent and feedback is avoided until issues grow.",
+            "3": "Reliable teammate who gives thorough shift handoffs and resolves day-to-day friction professionally.",
+            "4": "Elevates the whole team—spots bottlenecks early, shares concise handoffs, and mentors newer staff warmly."
+          }
+        }
+      ],
+      "doNotAsk": [
+        {
+          "category": "Age",
+          "avoid": "How old are you, or what year did you graduate high school/college?",
+          "askInstead": "Are you legally authorized to work in this role and able to meet the published schedule?"
+        },
+        {
+          "category": "Family & Pregnancy",
+          "avoid": "Are you married, do you have young children, or do you plan to start a family soon?",
+          "askInstead": "This role requires coverage for \"7:30am-4:00pm, weekdays, opening shift\". Can you reliably meet this published schedule?"
+        },
+        {
+          "category": "Health & Disability",
+          "avoid": "Do you have any medical conditions, back issues, or frequent doctor visits?",
+          "askInstead": "Are you able to perform the essential duties of this role, with or without reasonable accommodation?"
+        },
+        {
+          "category": "Religion & Holidays",
+          "avoid": "Which religious holidays do you observe, or do you attend church on Sundays?",
+          "askInstead": "Here is our published rotation for weekend/holiday coverage. Are you able to work this rotation with standard accommodation policies?"
+        },
+        {
+          "category": "Origin & Language",
+          "avoid": "Where are you originally from, or is English your native language?",
+          "askInstead": "Which languages can you use professionally to communicate with customers, patients, families, and colleagues?"
+        },
+        {
+          "category": "Finances & Housing",
+          "avoid": "Do you own your own car or rent nearby? How far is your commute?",
+          "askInstead": "Do you have reliable transportation or setup to start on time for scheduled shifts?"
+        }
+      ],
+      "dataResidency": "Stored strictly inside Atlassian Forge KVS (zero Jira issue properties written; no emails, raw JD excerpts, or custom criteria prose stored). Zero direct external egress.",
+      "ambiguousCompetencyNumbers": []
+    },
+    "memo-meta:HIRE-1": {
+      "schemaVersion": 3,
+      "memoVersion": "2.2.0",
+      "generatedAt": "2026-11-29T02:27:00.260Z",
+      "evidenceFingerprint": "53fde42c2dbfaaa7473cbc14a6ccc8f9e3b37c36983ab5fa1b712120ff2c66b2"
+    },
+    "decision:HIRE-1:log-000001": {
+      "schemaVersion": 5,
+      "logSeq": 1,
+      "entryId": "dec-53fde42c2dbf-a4a51d",
+      "issueKey": "HIRE-1",
+      "decision": "HOLD_MORE_EVIDENCE",
+      "rationale": "Fictional v3.5.0 hold recorded before the v3.5.1 fingerprint change.",
+      "approverAccountId": "acct-hiring-mgr",
+      "signerResolutionSource": "jira-myself",
+      "approvedAt": "2026-11-29T02:27:00.281Z",
+      "approvedMemoFingerprint": "53fde42c2dbfaaa7473cbc14a6ccc8f9e3b37c36983ab5fa1b712120ff2c66b2",
+      "approvedMemoGeneratedAt": "2026-11-29T02:27:00.260Z",
+      "approvedKitGeneratedAt": "2026-11-29T02:27:00.201Z",
+      "approvedCommentCount": 3,
+      "unresolvedFlagsAtApproval": {
+        "biasFlagCount": 0,
+        "missingScoreCount": 1,
+        "calibrationGapCount": 0,
+        "commentsTruncated": false,
+        "totalUnresolved": 1
+      },
+      "flagsExplicitlyAcknowledged": false,
+      "idempotencyKey": "fp-53fde42c2dbfaaa7",
+      "requestHash": "dd320bee292f18b44f2a824b2f777e5c6ac1a8c9f3196ee60b1162407fc30236",
+      "trustLevel": "VERIFIED_ATOMIC_KVS"
+    },
+    "decision-head:HIRE-1": {
+      "schemaVersion": 1,
+      "seq": 1,
+      "entryId": "dec-53fde42c2dbf-a4a51d",
+      "updatedAt": "2026-11-29T02:27:00.283Z"
+    }
+  }
+}

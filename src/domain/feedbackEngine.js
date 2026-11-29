@@ -84,7 +84,7 @@ export function computeEvidenceFingerprint({
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  const canonical = JSON.stringify({
+  const fingerprintInput = {
     kitVersion: kit?.kitVersion || '',
     roleTitle: kit?.roleTitle || '',
     workplaceSetting: kit?.workplaceSetting || '',
@@ -109,7 +109,16 @@ export function computeEvidenceFingerprint({
     })),
     commentsTruncated: Boolean(commentsTruncated),
     feedbackComments
-  });
+  };
+  // Ambiguous positions change how number-only references are scored, so they are part of the
+  // evidence. Added only when present: kits without them keep their v3.5.0 fingerprint.
+  const ambiguousNumbers = [
+    ...new Set((Array.isArray(kit?.ambiguousCompetencyNumbers) ? kit.ambiguousCompetencyNumbers : []).map(Number))
+  ].sort((a, b) => a - b);
+  if (ambiguousNumbers.length > 0) {
+    fingerprintInput.ambiguousCompetencyNumbers = ambiguousNumbers;
+  }
+  const canonical = JSON.stringify(fingerprintInput);
 
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
@@ -214,7 +223,8 @@ const COMPETENCY_REF_RE = /\b(CC-[0-9A-F]{8})\b/i;
  * 1. A stable reference token ("[CC-1A2B3C4D]") written by structured feedback and interviewer
  *    tasks decides the competency regardless of JD row order or title. Unknown token -> unresolved.
  * 2. Number-only references ("Custom Competency #N", "Competency #N") are used only while position N
- *    has never pointed at a different competency (kit.ambiguousCompetencyNumbers) -> else unresolved.
+ *    exists and has never pointed at a different competency (kit.ambiguousCompetencyNumbers) -> else
+ *    unresolved (never a keyword fallback).
  * 3. Otherwise competency name / keyword matching.
  * Returns a competency, `{ unresolvedReference }`, or null.
  */
@@ -245,6 +255,7 @@ function matchCompetency(text, competencies, ambiguousNumbers = new Set()) {
     if (targetNum >= 1 && targetNum <= customList.length) {
       return customList[targetNum - 1];
     }
+    return { unresolvedReference: `Custom Competency #${targetNum}` };
   }
 
   // 2. Direct stable reference match: "Competency #N"
@@ -256,6 +267,7 @@ function matchCompetency(text, competencies, ambiguousNumbers = new Set()) {
     }
     const exactOrder = competencies.find((c, idx) => Number(c.order || idx + 1) === targetNum);
     if (exactOrder) return exactOrder;
+    return { unresolvedReference: `Competency #${targetNum}` };
   }
 
   let best = null;

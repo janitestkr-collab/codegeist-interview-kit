@@ -1,4 +1,4 @@
-# Decision Model (v3.5.0)
+# Decision Model (v3.5.1)
 
 This is the single definition of what a hiring decision is in Interview Loop Kit, which one is
 "current", and how every surface reads it. Code that disagrees with this page is a bug.
@@ -43,7 +43,12 @@ reviewed. The fingerprint covers:
   look-for text, rubrics, matched keywords, probes, kit version, role, setting, source ref);
 - the **live** source JD content hash (Confluence page body or Jira description);
 - every unrestricted, non-app Jira comment visible to the caller (id, author account, body);
-- whether the comment history was truncated.
+- whether the comment history was truncated;
+- since v3.5.1, the kit's ambiguous competency positions (`ambiguousCompetencyNumbers`, section 10)
+  — included **only when the list is non-empty**, so a kit without ambiguous positions has exactly
+  the v3.5.0 fingerprint and decisions recorded by v3.5.0 stay current after the upgrade. When the
+  list is non-empty, a number-only reference can stop counting without any other change (for example
+  rows swapped and swapped back), and the decision correctly becomes stale.
 
 Volatile timestamps (kit `generatedAt`, comment `updated`) are excluded, so rebuilding a kit
 from identical content keeps the same fingerprint.
@@ -149,8 +154,9 @@ Scores are attached to competencies through order- and title-independent referen
 - Structured feedback and interviewer tasks write `Custom Competency #N [CC-XXXXXXXX] (score/4)`.
   The ref, not the number, decides the competency. An unknown ref is not scored.
 - A number-only reference (`Custom Competency #N`, `Competency #N`, written before v3.5.0) is
-  scored only while position N has never pointed at a different competency in this kit's
-  history (`kit.ambiguousCompetencyNumbers`). Otherwise it is not scored.
+  scored only while position N exists and has never pointed at a different competency in this
+  kit's history (`kit.ambiguousCompetencyNumbers`). Otherwise it is not scored and is never
+  re-routed by keyword matching (v3.5.1).
 - Every reference that cannot be resolved is listed in `memo.unresolvedCompetencyReferences`
   and in the memo's concerns, so a person re-reviews it. Renaming a competency is treated as a
   new competency.

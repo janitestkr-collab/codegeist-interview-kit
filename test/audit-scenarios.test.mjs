@@ -782,3 +782,133 @@ test('AUD-G3f-v2: opening production v2.0.0 data leaves kit/memo/approval/proper
     resetAtlassianClients();
   }
 });
+
+// ============================================================================
+// G3g (dev v3.5.0) — non-blocking hardening probes A, B, C and wording D
+// ============================================================================
+
+test('AUD-G3g-A: an approval backed by a number-only reference goes stale when a row swap and swap-back make that number ambiguous', async () => {
+  const env = setup();
+  env.confluencePages.get('55501').body.storage.value = TWO_ROW_CUSTOM_JD([BARCODE_ROW, HANDOVER_ROW]);
+  env.jiraComments.set('HIRE-1', []);
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    addComment(env, 'HIRE-1', {
+      id: '73001',
+      accountId: 'acct-sato',
+      name: 'Dr. Hannah Sato',
+      text: 'Interviewer: Dr. Hannah Sato\nCustom Competency #1 (3/4): Walked through scanning 40 medication barcodes with zero misses.'
+    });
+    const before = await analyze();
+    assert.equal(before.memo.evidenceTable.find((r) => r.competencyName === 'Barcode Review').scoreCount, 1);
+    assert.equal((await decide('HOLD_MORE_EVIDENCE', before.memo.evidenceFingerprint)).ok, true);
+
+    // [A,B] -> [B,A] -> [A,B] with no decision in between: kit content is back, but #1 is now ambiguous.
+    env.confluencePages.get('55501').body.storage.value = TWO_ROW_CUSTOM_JD([HANDOVER_ROW, BARCODE_ROW]);
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    env.confluencePages.get('55501').body.storage.value = TWO_ROW_CUSTOM_JD([BARCODE_ROW, HANDOVER_ROW]);
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    const after = await analyze();
+    assert.equal(after.memo.evidenceTable.find((r) => r.competencyName === 'Barcode Review').scoreCount, 0);
+    assert.equal(after.memo.unresolvedCompetencyReferences.length, 1);
+    assert.notEqual(after.memo.evidenceFingerprint, before.memo.evidenceFingerprint, 'scoring basis changed, so the fingerprint must too');
+    assertStaleEverywhere(await readFourSurfaces(env, { publishBrief: false }), 'HOLD_MORE_EVIDENCE', 'AUD-G3g-A');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('AUD-G3g-A2: a decision recorded by v3.5.0 on an ordinary kit (no ambiguous numbers) stays current after the v3.5.1 fingerprint change', async () => {
+  const env = setup();
+  const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/v350-hire1-decision.json', import.meta.url), 'utf8'));
+  for (const [k, v] of Object.entries(fixture.kvs)) env.kvsStore.set(k, structuredClone(v));
+  try {
+    const s = await readFourSurfaces(env);
+    assert.equal(s.panel.liveEvidenceFingerprint, fixture.evidenceFingerprint, 'ordinary-kit fingerprint must equal the v3.5.0 value');
+    assertCurrentEverywhere(s, 'HOLD_MORE_EVIDENCE', 'AUD-G3g-A2');
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('AUD-G3g-B: a number-only reference to a position that does not exist is unresolved, never keyword-matched onto another competency', () => {
+  const kit = generateInterviewKit({
+    roleTitle: 'Medication Room Coordinator',
+    jdText: TWO_ROW_CUSTOM_JD([BARCODE_ROW]),
+    sourceType: 'confluence-page',
+    sourceRef: '55501',
+    issueKey: 'HIRE-9'
+  });
+  assert.equal(kit.competencies.filter((c) => c.isCustom).length, 1);
+  const memo = analyzeInterviewerFeedback({
+    kit,
+    comments: [
+      {
+        id: 'c1',
+        authorAccountId: 'acct-a',
+        authorName: 'Panelist A',
+        bodyText: 'Interviewer: Panelist A\nCustom Competency #2 (3/4): Walked through checking 40 medication barcodes and EHR handoff schedule notes step by step.'
+      },
+      {
+        id: 'c2',
+        authorAccountId: 'acct-b',
+        authorName: 'Panelist B',
+        bodyText: 'Interviewer: Panelist B\nCompetency #9 (2/4): Described verifying 12 patient wristbands against the EHR appointment schedule.'
+      }
+    ],
+    issueKey: 'HIRE-9'
+  });
+  assert.equal(memo.evidenceTable.reduce((sum, r) => sum + r.scoreCount, 0), 0, 'no competency may receive these scores');
+  assert.deepEqual(
+    memo.unresolvedCompetencyReferences.map((r) => r.reference).sort(),
+    ['Competency #9', 'Custom Competency #2']
+  );
+});
+
+test('AUD-G3g-C: project privacy cleanup reports CLEANED (with totals) when it only scrubbed old rationale emails or legacy task ids', async () => {
+  const env = setup();
+  const oldFp = 'b'.repeat(64);
+  env.kvsStore.set(`decision:HIRE-1:${oldFp}`, {
+    schemaVersion: 4,
+    entryId: 'dec-bbbbbbbbbbbb-old002',
+    issueKey: 'HIRE-1',
+    decision: 'HOLD_MORE_EVIDENCE',
+    rationale: 'Older hold; confirm with 박서준@example.test first.',
+    approverAccountId: 'acct-someone-else',
+    approvedAt: '2026-11-28T00:00:00.000Z',
+    approvedMemoFingerprint: oldFp,
+    trustLevel: 'VERIFIED_ATOMIC_KVS'
+  });
+  env.kvsStore.set('subtasks:HIRE-2', [
+    { competencyId: 'custom-synthetic-cobalt-records', issueKey: 'HIRE-9', mode: 'subtask', linkedOk: true, createdAt: '2026-11-28T00:00:00.000Z' }
+  ]);
+  env.setPermissionProfile('admin');
+  try {
+    const res = await hubResolvers.runProjectPrivacyCleanup({
+      payload: { targetAccountId: 'acct-not-present', purgeLegacyMemos: false },
+      context: hubCtx
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.totalAnonymizedRecords, 0);
+    assert.equal(res.totalLegacyMemosPurged, 0);
+    assert.equal(res.totalRationaleEmailsScrubbed, 1);
+    assert.equal(res.totalLegacyTaskIdsNormalized, 1);
+    assert.deepEqual([...res.affectedIssueKeys].sort(), ['HIRE-1', 'HIRE-2']);
+    assert.equal(res.verificationStatus, 'CLEANED');
+    assert.doesNotMatch(JSON.stringify(env.kvsStore.get(`decision:HIRE-1:${oldFp}`)), ANY_EMAIL_RE);
+    assert.doesNotMatch(JSON.stringify(env.kvsStore.get('subtasks:HIRE-2')), /synthetic-cobalt-records/);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('AUD-G3g-D: skill/README/UI wording matches v3.5 storage, and the hub subtitle is not drawn without loaded state', () => {
+  const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+  assert.doesNotMatch(read('../SKILL.md'), /Jira issue property `interview-loop-kit`/, 'kits are stored in @forge/kvs only since v3.2');
+  assert.doesNotMatch(read('../README.md'), /`Custom Competency #N`\)|`Custom Competency #N \(score\/4\)`/, 'README must show the [CC-XXXXXXXX] reference');
+  assert.doesNotMatch(read('../src/frontend/index.jsx'), /Never modified by v3\.4/);
+  const hub = read('../src/frontend/projectHub.jsx');
+  const subtitle = hub.indexOf('Scanned latest');
+  assert.ok(subtitle > 0);
+  assert.match(hub.slice(Math.max(0, subtitle - 120), subtitle), /\{state \? \(/, 'scan subtitle must render only when state exists');
+});

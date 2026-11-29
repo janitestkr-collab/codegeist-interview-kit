@@ -2045,6 +2045,8 @@ export const hubResolvers = {
       const rawIssues = await searchJiraIssues(`project = "${projectKey}" ORDER BY updated DESC`, { maxResults: scanLimit });
       let totalAnonymizedRecords = 0;
       let totalLegacyMemosPurged = 0;
+      let totalRationaleEmailsScrubbed = 0;
+      let totalLegacyTaskIdsNormalized = 0;
       const affectedIssueKeys = [];
       const failedIssues = [];
       for (const issue of rawIssues) {
@@ -2056,12 +2058,14 @@ export const hubResolvers = {
           continue;
         }
         totalAnonymizedRecords += res.anonymizedRecordCount;
+        totalRationaleEmailsScrubbed += res.rationaleEmailsScrubbed || 0;
+        totalLegacyTaskIdsNormalized += res.legacyTaskIdsNormalized || 0;
         if (res.legacyMemoPurged) totalLegacyMemosPurged += 1;
         if (res.matchedAnyRecord) affectedIssueKeys.push(issue.key);
       }
       const allFailed = rawIssues.length > 0 && failedIssues.length === rawIssues.length;
       const hasFailures = failedIssues.length > 0;
-      const matchedAny = totalAnonymizedRecords > 0 || totalLegacyMemosPurged > 0;
+      const matchedAny = affectedIssueKeys.length > 0;
       const verificationStatus = hasFailures
         ? 'FAILED_UNAVAILABLE'
         : matchedAny
@@ -2074,6 +2078,8 @@ export const hubResolvers = {
         scanMayBeTruncated: rawIssues.length >= scanLimit,
         totalAnonymizedRecords,
         totalLegacyMemosPurged,
+        totalRationaleEmailsScrubbed,
+        totalLegacyTaskIdsNormalized,
         affectedIssueKeys,
         failedIssues,
         verificationStatus,
