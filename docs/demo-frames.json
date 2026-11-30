@@ -1,195 +1,122 @@
 {
-  "title": "Interview Loop Kit — Codegeist 2026 Demo",
+  "title": "Interview Loop Kit — Codegeist 2026 Live Demo (Production v3.5.1)",
+  "version": "3.5.1",
   "resolution": "1920x1080",
-  "fps": 25,
+  "fps": 30,
+  "videoPath": "media/demo-v3.mp4",
+  "subtitlesPath": "media/demo-v3.en.srt",
   "slides": [
     {
-      "id": "00-title",
-      "type": "title",
-      "duration": 7,
-      "badge": "ATLASSIAN CODEGEIST 2026  •  APPS FOR BUSINESS TEAMS",
-      "headline": "Interview Loop Kit",
-      "subtitle": "Structured Interview Kits & Evidence-Based Decision Memos inside Jira, Confluence & Rovo",
-      "bullets": [
-        "Built for small clinics, childcare centres, and lean business teams",
-        "Forge UI Kit Panel  +  Rovo Agent (Interview Kit Builder)  +  Atlassian MCP (rovo:mcp)",
-        "Production v2.0.0  •  Runs on Atlassian Eligible  •  Zero external egress  •  Human-in-the-loop only"
-      ]
-    },
-    {
-      "id": "01-problem",
-      "type": "bullets",
-      "duration": 9,
-      "step": "THE PROBLEM",
-      "headline": "Why Small Clinics & Childcare Centres Struggle With Hiring",
-      "caption": "Without an enterprise ATS, lean teams improvise interview questions and decide from vague impressions instead of observable evidence.",
-      "cards": [
-        {
-          "tag": "AD-HOC INTERVIEWS",
-          "color": [222, 53, 11],
-          "title": "Critical safety & protocol checks get skipped",
-          "body": "Interviewers ask inconsistent questions and miss hygiene, HIPAA privacy, or shift handoff verification."
-        },
-        {
-          "tag": "VAGUE FEEDBACK",
-          "color": [255, 171, 0],
-          "title": "\"Seemed nice\" & \"good energy\" replace evidence",
-          "body": "Debrief notes rely on gut feelings instead of scored behavioural examples, hiding major interviewer disagreements."
-        },
-        {
-          "tag": "COMPLIANCE RISK",
-          "color": [101, 84, 192],
-          "title": "Accidental protected-characteristic questions",
-          "body": "Well-meaning hiring leads accidentally ask about family plans, age, or health instead of essential shift requirements."
-        }
-      ]
-    },
-    {
-      "id": "02-confluence-jd",
+      "id": "01-hub-overview",
       "type": "screen",
-      "image": "screens/01-confluence-jd.png",
-      "duration": 10,
-      "step": "STEP 1 / 7  •  CONFLUENCE JOB DESCRIPTION",
-      "headline": "Start From Any Confluence Job Description Page",
-      "caption": "Oakridge Pediatric Clinic (fictional) publishes its Clinic Operations & Family Care Coordinator JD in Confluence (Page ID 3538952)."
+      "image": "screens/01-hub-overview.png",
+      "step": "1. HIRING LOOP HUB",
+      "headline": "Project-Wide Pipeline Visibility in Jira (HIRE)",
+      "caption": "Hiring Loop Hub compares competency score coverage, calibration splits, bias risk warnings, sub-tasks, Confluence docs, and live human decision status across up to 50 recent project issues."
     },
     {
-      "id": "03-hire1-panel",
+      "id": "02-hub-demo-seeder",
       "type": "screen",
-      "image": "screens/02-hire1-panel-overview.png",
-      "duration": 10,
-      "step": "STEP 2 / 7  •  JIRA ISSUE PANEL (FORGE UI KIT)",
-      "headline": "Native Interview Loop Kit Panel in Clinic Hiring Loop (HIRE-1)",
-      "caption": "Opening the Production Forge UI Kit panel on candidate Priya Nair shows Kit Ready (4 competencies), Draft status, and a one-click Rovo Agent launcher."
+      "image": "screens/02-hub-demo-seeder.png",
+      "step": "1. HIRING LOOP HUB",
+      "headline": "1-Click Load Fictional Demo Loop (Zero CLI, Zero Tokens)",
+      "caption": "Judges and teams can seed 3 fictional candidates (Priya Nair, Jordan Alvarez, Sam Rivera) in one click directly inside Jira without CLI scripts or API tokens."
     },
     {
-      "id": "04-hire1-questions",
+      "id": "03-confluence-jd",
       "type": "screen",
-      "image": "screens/03-hire1-kit-rubric.png",
-      "duration": 11,
-      "step": "STEP 2 / 7  •  ROLE-ANCHORED QUESTIONS",
-      "headline": "2 Behavioural Questions & Follow-Up Probes Per Competency",
-      "caption": "Extracted JD signals (safety, hygiene, scheduling, EHR) anchor every competency with STAR-style questions, follow-ups, and Look-For criteria."
+      "image": "screens/03-confluence-jd.png",
+      "step": "2. CONFLUENCE TO JIRA",
+      "headline": "Start From a Confluence Job Description With Custom Competencies",
+      "caption": "Clinic Operations & Family Care Coordinator JD (Page ID 4784129 in Clinic & Team Hiring) includes an optional Custom Competencies table."
     },
     {
-      "id": "05-hire1-rubric",
+      "id": "04-confluence-modal",
       "type": "screen",
-      "image": "screens/03b-hire1-rubric-table.png",
-      "duration": 11,
-      "step": "STEP 2 / 7  •  1–4 ANCHORED SCORING RUBRIC",
-      "headline": "Concrete 1–4 Behavioural Anchors & Suggested Owners",
-      "caption": "Every competency gets clear 1/4 to 4/4 scoring anchors and a suggested interviewer owner (Clinical Lead, Practice Manager, Operations)."
+      "image": "screens/04-confluence-modal.png",
+      "step": "2. CONFLUENCE TO JIRA",
+      "headline": "Start Hiring Loop in Jira — Live 4-Competency Preview",
+      "caption": "Confluence contentAction previews 4 competencies (prioritizing Custom JD competency Pediatric Allergy Triage) and defaults the Jira role to a generic workplace label."
+    },
+    {
+      "id": "05-hire1-panel-kit",
+      "type": "screen",
+      "image": "screens/05-hire1-panel-kit.png",
+      "step": "3. INTERVIEW KIT & TASKS",
+      "headline": "Structured Interview Kit, STAR Questions & 1–4 Rubric (HIRE-1)",
+      "caption": "Role-anchored STAR questions, follow-up probes, Look-For criteria, and a 1–4 behavioural scoring rubric stored strictly inside Atlassian Forge KVS."
     },
     {
       "id": "06-hire1-do-not-ask",
       "type": "screen",
-      "image": "screens/04-hire1-do-not-ask.png",
-      "duration": 11,
-      "step": "STEP 3 / 7  •  BUILT-IN COMPLIANCE GUARDRAIL",
-      "headline": "Do Not Ask — Protected Characteristics Guardrail",
-      "caption": "Every kit warns interviewers away from age, family/pregnancy, health, religion, origin, and finance questions — and supplies safe alternatives."
+      "image": "screens/06-hire1-do-not-ask.png",
+      "step": "3. INTERVIEW KIT & TASKS",
+      "headline": "Built-In 6-Category Do-Not-Ask Compliance Guardrail",
+      "caption": "Warns interviewers away from Age, Family/Pregnancy, Health/Disability, Religion, Origin/Language, and Finance/Housing questions with job-relevant alternatives."
     },
     {
-      "id": "07-hire1-evidence",
+      "id": "07-hire1-subtasks-published",
       "type": "screen",
-      "image": "screens/05-hire1-evidence-table.png",
-      "duration": 12,
-      "step": "STEP 4 / 7  •  EVIDENCE TABLE (HIRE-1)",
-      "headline": "Group Observable Evidence & Spot Missing Scores",
-      "caption": "Analyzing 3 Jira comments groups concrete examples (allergy wristband check, parent de-escalation) and flags Scheduling & Documentation as Missing."
+      "image": "screens/07-hire1-subtasks-published.png",
+      "step": "3. INTERVIEW KIT & TASKS",
+      "headline": "4 Role-Based Sub-Tasks Created & Kit Published to Confluence",
+      "caption": "One click creates HIRE-10..HIRE-13 role-based interviewer sub-tasks using title-free competency refs and publishes the kit into a selected restricted Confluence space."
     },
     {
-      "id": "08-hire1-vague",
+      "id": "08-hire1-evidence-coaching",
       "type": "screen",
-      "image": "screens/06-hire1-vague-flags.png",
-      "duration": 12,
-      "step": "STEP 4 / 7  •  ANTI-VAGUE-FEEDBACK COACHING",
-      "headline": "Flag \"Seemed Nice\" & \"Natural Fit\" With Fix Guidance",
-      "caption": "Unsupported impressions are flagged verbatim with coaching prompts telling interviewers what observable behaviour to provide instead."
+      "image": "screens/08-hire1-evidence-coaching.png",
+      "step": "4. EVIDENCE AUDIT & COACHING",
+      "headline": "Live Evidence Matrix, Vague-Note Coaching & Inline Structured Feedback",
+      "caption": "Tab 2 separates concrete behavioural examples from subjective notes ('seemed nice', 'natural fit'), flags missing scores, and lets interviewers submit structured scores inline."
     },
     {
-      "id": "09-hire2-calibration",
+      "id": "09-hire1-human-approved",
       "type": "screen",
-      "image": "screens/09-hire2-calibration-split.png",
-      "duration": 13,
-      "step": "STEP 5 / 7  •  CALIBRATION GAP DETECTION (HIRE-2)",
-      "headline": "Catch 2-Point Score Disagreements Before Debrief",
-      "caption": "On Jordan Alvarez (HIRE-2), Dr. Sato scored Safety 2/4 (skipped wipe-down logs) while a manager gave 4/4 on \"gut feeling.\" The app flags a Calibration Gap."
+      "image": "screens/09-hire1-human-approved.png",
+      "step": "4. HUMAN APPROVAL",
+      "headline": "Accountable Human Decision Bound to Live Evidence Fingerprint",
+      "caption": "Auto-decision is permanently disabled. An authorized hiring manager records PROCEED TO OFFER bound to the live evidence fingerprint with UTC timestamp in append-only Forge KVS."
     },
     {
-      "id": "10-rovo-open",
+      "id": "10-confluence-decision-brief",
       "type": "screen",
-      "image": "screens/10-rovo-agent-open.png",
-      "duration": 11,
-      "step": "STEP 6 / 7  •  ROVO AGENT (INTERVIEW KIT BUILDER)",
-      "headline": "Launch Interview Kit Builder Directly From Jira",
-      "caption": "Clicking Open Rovo Agent invokes rovo.open() with live HIRE-2 context; Rovo prompts the user to confirm before running our two Forge actions."
+      "image": "screens/10-confluence-decision-brief.png",
+      "step": "4. CONFLUENCE DECISION BRIEF",
+      "headline": "Archived Hiring Decision Brief With Anonymized Panelists",
+      "caption": "Published to Clinic & Team Hiring (Page ID 4947970) with live Jira link, evidence fingerprint, omitted approver identity, and anonymized Panelist #1/#2 labels."
     },
     {
-      "id": "11-rovo-response",
+      "id": "11-hire2-calibration-split",
       "type": "screen",
-      "image": "screens/11-rovo-agent-response.png",
-      "duration": 12,
-      "step": "STEP 6 / 7  •  LIVE ROVO AGENT SYNTHESIS",
-      "headline": "Rovo Executes Forge Actions & Summarizes Evidence Gaps",
-      "caption": "After confirmation, Interview Kit Builder runs build-interview-kit and analyze-candidate-feedback on HIRE-2 and surfaces the calibration split and missing score."
+      "image": "screens/11-hire2-calibration-split.png",
+      "step": "5. CALIBRATION SPLIT",
+      "headline": "Catch 2-Point Interviewer Disagreements Before Debrief (HIRE-2)",
+      "caption": "On Jordan Alvarez (HIRE-2), Dr. Hannah Sato scored Safety 2/4 while Marcus Bennett gave 4/4; the panel flags a Calibration Gap with targeted debrief questions."
     },
     {
-      "id": "12-rovo-hire1",
+      "id": "12-hire3-bias-and-gate",
       "type": "screen",
-      "image": "screens/12-rovo-hire1-summary.png",
-      "duration": 10,
-      "step": "STEP 6 / 7  •  SHARED STATE ACROSS PANEL & ROVO",
-      "headline": "Consistent Kit & Approval Context Across Jira & Rovo",
-      "caption": "On HIRE-1, Rovo Agent reads the exact same Confluence JD kit and Jira feedback while the Jira panel reflects the human decision stored in KVS."
+      "image": "screens/12-hire3-bias-and-gate.png",
+      "step": "5. BIAS RISK & GOVERNANCE GATE",
+      "headline": "High-Severity Protected-Characteristic Flag & Blocked Approval (HIRE-3)",
+      "caption": "On Sam Rivera (HIRE-3), a family/pregnancy comment triggers a HIGH-severity bias flag and blocks Proceed to Offer until explicitly acknowledged."
     },
     {
-      "id": "13-hire1-draft-memo",
+      "id": "13-hire3-gate-blocked",
       "type": "screen",
-      "image": "screens/07-hire1-draft-memo.png",
-      "duration": 11,
-      "step": "STEP 7 / 7  •  DRAFT DECISION MEMO (NO AUTO-DECISIONS)",
-      "headline": "Hard Guardrail: Auto-Decision Is Permanently Disabled",
-      "caption": "Tab 3 synthesizes evidence-backed strengths, gaps, and follow-up questions as DRAFT_PENDING_HUMAN_APPROVAL. The app never makes hiring decisions."
+      "image": "screens/13-hire3-gate-blocked.png",
+      "step": "5. BIAS RISK & GOVERNANCE GATE",
+      "headline": "Governance Gate Enforces Human Accountability Before Proceeding",
+      "caption": "Approve & Record Human Decision remains disabled while unresolved bias or missing-score flags remain unacknowledged."
     },
     {
-      "id": "14-hire1-comment",
+      "id": "14-multi-role-business-teams",
       "type": "screen",
-      "image": "screens/07b-hire1-draft-comment.png",
-      "duration": 9,
-      "step": "STEP 7 / 7  •  TRANSPARENT AUDIT TRAIL",
-      "headline": "Optional Draft Memo Posted as a Jira Comment",
-      "caption": "Teams can post a clearly labeled [INTERVIEW LOOP KIT — DRAFT DECISION MEMO] comment on HIRE-1; re-running analysis automatically ignores app drafts."
-    },
-    {
-      "id": "15-hire1-approved",
-      "type": "screen",
-      "image": "screens/08-hire1-human-approved.png",
-      "duration": 12,
-      "step": "STEP 7 / 7  •  ACCOUNTABLE HUMAN APPROVAL",
-      "headline": "Human Manager Reviews Gaps & Records Final Decision",
-      "caption": "Marcus Bennett enters an evidence-based rationale and records PROCEED TO OFFER on HIRE-1 with Atlassian Account ID and UTC timestamp in KVS + Jira properties."
-    },
-    {
-      "id": "16-architecture",
-      "type": "architecture",
-      "duration": 12,
-      "step": "ARCHITECTURE  •  RUNS ON ATLASSIAN  •  MCP",
-      "headline": "One Shared Action Layer Across UI Kit, Rovo Agent & MCP",
-      "caption": "Zero external egress, zero paid APIs, and officially eligible for Runs on Atlassian (Production v2.0.0 on Forge nodejs24.x)."
-    },
-    {
-      "id": "17-closing",
-      "type": "title",
-      "duration": 7,
-      "badge": "OPEN SOURCE (MIT)  •  BUILT ON ATLASSIAN FORGE",
-      "headline": "Evidence Over Vibes. Humans Always Decide.",
-      "subtitle": "Interview Loop Kit — Codegeist 2026 (Apps for Business Teams)",
-      "bullets": [
-        "Forge UI Kit (@forge/react v12)  •  Rovo Agent  •  Atlassian MCP (rovo:mcp)",
-        "Production v2.0.0  •  Runs on Atlassian Eligible  •  Forge KVS + Jira Properties  •  Zero External Egress",
-        "Thank you for watching!"
-      ]
+      "image": "screens/14-multi-role-business-teams.png",
+      "step": "6. MULTI-ROLE BUSINESS TEAMS",
+      "headline": "12-Competency Catalog Adapts Beyond Clinics (Customer Support & Ops)",
+      "caption": "On a non-clinic Operations & Customer Support Team Lead JD (Page ID 4423688), the catalog automatically selects Support & SLA Triage, Stakeholder Alignment, Sales Discovery, and Finance Controls."
     }
   ]
 }

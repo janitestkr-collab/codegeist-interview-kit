@@ -6,3 +6,5 @@ node_modules/
 dist/
 coverage/
 tmp/
+# demo video sources, captures and narration stay local (video is on YouTube)
+media/
