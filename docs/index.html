@@ -1,0 +1,1350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interview Loop Kit: Structured Hiring Governance for Jira and Confluence</title>
+<meta name="description" content="Atlassian Forge app (Production 3.0.0) that builds competency-anchored interview kits from Confluence job descriptions and audits Jira feedback for evidence gaps while authenticated humans decide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · v2.0.0 · genre: modern-minimal · theme: bitbucket-atlassian (by request) · hero: Stage · job: try · signature: live Forge Production 3.0.0 scenario switcher + Runs on Atlassian schematics */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R4 V5 · weakest: R, interactive scenario panel could crowd copy; cut secondary text to 1-2 tight lines per screen and let real Production 3.0.0 screenshots carry the proof */
+:root {
+  --bg-canvas: #ffffff;
+  --bg-wash: #e9f2fe;
+  --bg-soft: #f7f8fa;
+  --bg-accent-tint: #fdf2ee;
+  --bg-ink: #101214;
+
+  --ink-primary: #101214;
+  --ink-body: #292a2e;
+  --ink-muted: #505258;
+  --ink-on-primary: #ffffff;
+  --ink-on-dark: #f4f6fa;
+
+  --brand-primary: #1868db;
+  --brand-deep: #0052cc;
+  --brand-ring: #0c66e4;
+  --signal-accent: #bf4520;
+  --signal-success: #216e4e;
+
+  --border-hairline: #dddee1;
+  --border-strong: #b7b9be;
+
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+
+  --text-hero: clamp(2.5rem, 4.1vw, 3.65rem);
+  --text-section: clamp(2.15rem, 3.1vw, 2.75rem);
+  --text-title: clamp(1.25rem, 1.6vw, 1.5rem);
+  --text-lead: 1.125rem;
+  --text-body: 1rem;
+  --text-sm: 0.875rem;
+  --text-xs: 0.8125rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+  --space-28: 7rem;
+  --space-32: 8rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+
+  --container-max: 1400px;
+  --nav-h: 4rem;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 180ms;
+  --dur-base: 320ms;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  overflow-x: clip;
+  scroll-behavior: smooth;
+  background-color: var(--bg-canvas);
+  color: var(--ink-body);
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;
+  background-color: var(--bg-canvas);
+  color: var(--ink-body);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: 1.56;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--bg-wash);
+  color: var(--brand-deep);
+}
+
+a {
+  color: var(--brand-primary);
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-ring);
+  outline-offset: 2px;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  color: var(--ink-primary);
+  font-family: var(--font-display);
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  min-width: 0;
+}
+
+p {
+  margin: 0;
+}
+
+.container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--space-6);
+}
+
+/* Header */
+.site-header {
+  border-block-end: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-block-size: var(--nav-h);
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--ink-primary);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-lead);
+  letter-spacing: -0.02em;
+}
+
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: var(--radius-md);
+  background-color: var(--brand-primary);
+  color: var(--ink-on-primary);
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.nav-links a {
+  color: var(--ink-body);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.nav-links a:hover {
+  color: var(--brand-primary);
+}
+
+/* Buttons */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-block-size: 3rem;
+  padding: var(--space-3) var(--space-6);
+  border: 1px solid var(--brand-primary);
+  border-radius: var(--radius-pill);
+  background-color: var(--brand-primary);
+  color: var(--ink-on-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.btn-primary:hover {
+  background-color: var(--brand-deep);
+  border-color: var(--brand-deep);
+}
+
+.btn-primary:active {
+  transform: translateY(1px);
+  background-color: var(--brand-deep);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary-sm {
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.link-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 2.75rem;
+  color: var(--brand-primary);
+  font-weight: 700;
+  font-size: var(--text-body);
+  text-decoration: none;
+  padding-block: var(--space-2);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.link-action:hover {
+  color: var(--brand-deep);
+  text-decoration: underline;
+}
+
+.link-action svg {
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.link-action:hover svg {
+  transform: translateX(3px);
+}
+
+/* Hero (Stage posture: fits 1280x800 cleanly above fold; ends cleanly near 1440x900 fold) */
+.hero {
+  padding-block: var(--space-10) var(--space-10);
+  display: flex;
+  align-items: center;
+}
+
+@media (min-width: 1360px) {
+  .hero {
+    padding-block: var(--space-28) var(--space-12);
+    min-block-size: calc(96dvh - var(--nav-h));
+  }
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.58fr) minmax(0, 1.42fr);
+  gap: var(--space-10);
+  align-items: center;
+}
+
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.hero-copy h1 {
+  font-size: var(--text-hero);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  max-inline-size: 16ch;
+}
+
+.hero-lede {
+  font-size: var(--text-lead);
+  color: var(--ink-body);
+  max-inline-size: 46ch;
+  line-height: 1.5;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  padding-block-start: var(--space-2);
+}
+
+.hero-facts {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-5);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border-hairline);
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+.hero-facts span {
+  white-space: nowrap;
+}
+
+.hero-facts strong {
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.slab-frame {
+  padding: var(--space-4);
+  background-color: var(--bg-wash);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+@media (min-width: 1360px) {
+  .slab-frame {
+    padding: var(--space-3);
+  }
+}
+
+.slab-frame img {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  inline-size: 100%;
+}
+
+/* Sections */
+.band-soft {
+  background-color: var(--bg-soft);
+  padding-block: var(--space-20);
+  border-block: 1px solid var(--border-hairline);
+}
+
+.band-white {
+  background-color: var(--bg-canvas);
+  padding-block: var(--space-32);
+}
+
+.band-wash {
+  background-color: var(--bg-wash);
+  padding-block: var(--space-32);
+  border-block: 1px solid var(--border-hairline);
+}
+
+.section-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-block-end: var(--space-10);
+  max-inline-size: 62ch;
+}
+
+.section-head h2 {
+  font-size: var(--text-section);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.section-head p {
+  font-size: var(--text-lead);
+  color: var(--ink-body);
+  max-inline-size: 58ch;
+}
+
+/* Accessible Tabs (Modern Web Guidance pattern) */
+.tabs-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.tablist {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  border-block-end: 1px solid var(--border-hairline);
+  padding-block-end: var(--space-1);
+  scroll-snap-type: inline proximity;
+}
+
+.tab-btn {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  min-block-size: 2.75rem;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.tab-btn:hover {
+  color: var(--ink-primary);
+}
+
+.tab-btn:active {
+  color: var(--brand-deep);
+}
+
+.tab-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tab-btn[aria-selected="true"] {
+  color: var(--brand-primary);
+}
+
+.tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  border-block-end: 3px solid var(--brand-primary);
+}
+
+.tab-panels {
+  display: grid;
+}
+
+.tab-panel {
+  grid-area: 1 / 1;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.panel-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: var(--space-10);
+  align-items: start;
+}
+
+.panel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.panel-copy h3 {
+  font-size: var(--text-title);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.panel-copy p {
+  max-inline-size: 46ch;
+}
+
+.proof-list {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--ink-body);
+}
+
+.subview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.subview-btn {
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-canvas);
+  color: var(--ink-body);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.subview-btn[aria-pressed="true"] {
+  background-color: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: var(--ink-on-primary);
+}
+
+.subview-btn:active {
+  transform: translateY(1px);
+}
+
+.subview-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.screen-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.screen-stage img {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+}
+
+.screen-caption {
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+/* Diagrams (diagram-design container + token classes) */
+.diagram-frame {
+  overflow-x: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-canvas);
+  padding: var(--space-6);
+}
+
+.diagram-svg {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 920px;
+  block-size: auto;
+}
+
+.svg-paper { fill: var(--bg-canvas); }
+.svg-zone-neutral { fill: var(--bg-soft); stroke: var(--border-hairline); stroke-width: 1; }
+.svg-zone-forge { fill: var(--bg-wash); fill-opacity: 0.55; stroke: var(--brand-primary); stroke-opacity: 0.45; stroke-width: 1; stroke-dasharray: 5,4; }
+.svg-node-box { fill: var(--bg-canvas); stroke: var(--border-strong); stroke-width: 1.1; }
+.svg-node-soft { fill: var(--bg-soft); stroke: var(--border-strong); stroke-width: 1.1; }
+.svg-node-dashed { fill: var(--bg-canvas); stroke: var(--border-strong); stroke-width: 1.1; stroke-dasharray: 5,4; }
+.svg-node-api { fill: var(--bg-canvas); stroke: var(--brand-primary); stroke-width: 1.2; }
+.svg-node-focal-blue { fill: var(--bg-wash); stroke: var(--brand-primary); stroke-width: 1.6; }
+.svg-node-focal-accent { fill: var(--bg-accent-tint); stroke: var(--signal-accent); stroke-width: 1.6; }
+.svg-rule { stroke: var(--border-hairline); stroke-width: 1; }
+.svg-line-muted { fill: none; stroke: var(--ink-muted); stroke-width: 1.4; }
+.svg-line-dashed { fill: none; stroke: var(--ink-muted); stroke-width: 1.25; stroke-dasharray: 5,4; }
+.svg-line-link { fill: none; stroke: var(--brand-primary); stroke-width: 1.5; }
+.svg-line-accent { fill: none; stroke: var(--signal-accent); stroke-width: 1.6; }
+.svg-title-txt { fill: var(--ink-primary); font-family: var(--font-display); font-size: 13px; font-weight: 500; }
+.svg-title-bold { fill: var(--ink-primary); font-family: var(--font-display); font-size: 13px; font-weight: 700; }
+.svg-sub-txt { fill: var(--ink-muted); font-family: var(--font-mono); font-size: 11px; }
+.svg-sub-blue { fill: var(--brand-deep); font-family: var(--font-mono); font-size: 11px; }
+.svg-sub-accent { fill: var(--signal-accent); font-family: var(--font-mono); font-size: 11px; }
+.svg-lbl-muted { fill: var(--ink-muted); font-family: var(--font-body); font-size: 11px; font-weight: 500; }
+.svg-lbl-blue { fill: var(--brand-deep); font-family: var(--font-body); font-size: 11px; font-weight: 500; }
+.svg-lbl-accent { fill: var(--signal-accent); font-family: var(--font-body); font-size: 11px; font-weight: 500; }
+.svg-legend-txt { fill: var(--ink-body); font-family: var(--font-body); font-size: 12px; }
+.svg-dot-ink { fill: var(--ink-primary); }
+
+/* Asymmetric 3-column architectural summary strip (non-generic varied widths, no shadows) */
+.summary-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.95fr);
+  gap: var(--space-10);
+  margin-block-start: var(--space-8);
+}
+
+.summary-cell {
+  padding: var(--space-6);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.summary-cell h3 {
+  font-size: var(--text-lead);
+  font-weight: 700;
+}
+
+.summary-cell p {
+  font-size: var(--text-sm);
+  color: var(--ink-body);
+}
+
+.code-inline {
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  color: var(--brand-deep);
+}
+
+/* Responsive Parity Table (Modern Web Guidance pattern) */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-canvas);
+  container-type: inline-size;
+}
+
+.parity-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+}
+
+.parity-table caption {
+  text-align: start;
+  padding: var(--space-4) var(--space-6);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--text-body);
+  color: var(--ink-primary);
+  background-color: var(--bg-soft);
+  border-block-end: 1px solid var(--border-hairline);
+}
+
+.parity-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+.parity-table thead th {
+  text-align: start;
+  padding: var(--space-4) var(--space-6);
+  background-color: var(--bg-soft);
+  color: var(--ink-primary);
+  font-weight: 700;
+  border-block-end: 1px solid var(--border-strong);
+}
+
+.parity-table tbody th,
+.parity-table tbody td {
+  text-align: start;
+  padding: var(--space-4) var(--space-6);
+  border-block-end: 1px solid var(--border-hairline);
+  vertical-align: top;
+}
+
+.parity-table tbody th {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-weight: 700;
+  min-inline-size: 11rem;
+}
+
+.parity-table tbody tr:last-child th,
+.parity-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+@container (width < 600px) {
+  .parity-table,
+  .parity-table caption,
+  .parity-table thead,
+  .parity-table tbody,
+  .parity-table tr,
+  .parity-table th,
+  .parity-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .parity-table thead {
+    display: none;
+  }
+
+  .parity-table tbody tr {
+    border-block-end: 2px solid var(--border-strong);
+    padding-block: var(--space-2);
+  }
+
+  .parity-table tbody th {
+    background-color: var(--bg-soft);
+  }
+
+  .parity-table tbody td::before {
+    content: attr(data-label) ": ";
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+}
+
+/* Closing Judge Quickstart */
+.quickstart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: var(--space-10);
+  align-items: center;
+}
+
+.step-list {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.step-list li {
+  color: var(--ink-body);
+}
+
+.step-list strong {
+  color: var(--ink-primary);
+}
+
+.cta-box {
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.cta-box h3 {
+  font-size: var(--text-title);
+}
+
+/* Footer */
+.site-footer {
+  background-color: var(--bg-ink);
+  color: var(--ink-on-dark);
+  padding-block: var(--space-12);
+  font-size: var(--text-sm);
+}
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: var(--space-8);
+}
+
+.footer-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-inline-size: 56ch;
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+}
+
+.footer-links a {
+  color: var(--ink-on-dark);
+  text-decoration: none;
+}
+
+.footer-links a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 960px) {
+  .hero-grid,
+  .panel-inner,
+  .summary-strip,
+  .quickstart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-facts {
+    flex-wrap: wrap;
+  }
+
+  .nav-links {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand-mark" href="#top">
+      <span class="brand-badge" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="6" height="6" rx="1.5" fill="currentColor"/>
+          <rect x="10" y="2" width="6" height="6" rx="1.5" fill="currentColor" opacity="0.65"/>
+          <rect x="2" y="10" width="6" height="6" rx="1.5" fill="currentColor" opacity="0.65"/>
+          <path d="M10.5 13L12.5 15L16 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span>Interview Loop Kit</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary sections">
+      <a href="#walkthrough">Walkthrough</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#decision-model">Decision model</a>
+      <a href="#verification">Verification</a>
+    </nav>
+    <a class="btn-primary btn-primary-sm" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Forge</a>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero" aria-labelledby="hero-heading">
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <h1 id="hero-heading">Structured hiring loops inside Jira and Confluence</h1>
+        <p class="hero-lede">Audit interviewer feedback for evidence gaps while authenticated humans decide.</p>
+        <div class="hero-actions">
+          <a class="btn-primary" href="#quickstart">Try Production 3.0.0</a>
+          <a class="link-action" href="#walkthrough">
+            <span>Inspect live scenarios</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+        </div>
+        <div class="hero-facts">
+          <span><strong>Runs on Atlassian</strong></span>
+          <span><strong>77/77</strong> tests</span>
+          <span><strong>Zero</strong> AI approvals</span>
+        </div>
+      </div>
+      <div class="slab-frame">
+        <img src="screens/01-hub-overview.png" width="1207" height="723" alt="Hiring Loop Hub inside Jira showing three fictional candidates, evidence coverage, calibration splits, and human review status">
+        <p class="screen-caption">Hiring Loop Hub (Production 3.0.0)</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="walkthrough" class="band-soft" aria-labelledby="walkthrough-heading">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="walkthrough-heading">Production 3.0.0 workflow</h2>
+        <p>Live Jira and Confluence screens.</p>
+      </div>
+
+      <div class="tabs-shell">
+        <div class="tablist" role="tablist" aria-label="Production 3.0.0 walkthrough scenarios">
+          <button type="button" class="tab-btn" role="tab" id="tab-priya" aria-selected="true" tabindex="0">Priya Nair</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-jordan" aria-selected="false" tabindex="-1">Jordan Alvarez</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-sam" aria-selected="false" tabindex="-1">Sam Rivera</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-hub" aria-selected="false" tabindex="-1">Hiring hub</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-multi" aria-selected="false" tabindex="-1">Confluence</button>
+        </div>
+
+        <div class="tab-panels">
+          <div class="tab-panel" role="tabpanel" id="panel-priya" aria-labelledby="tab-priya" tabindex="0">
+            <div class="panel-inner">
+              <div class="panel-copy">
+                <h3>Evidence audit and approval</h3>
+                <p>Coaches vague notes, binds approval to SHA-256 evidence, publishes briefs.</p>
+                <div class="subview-controls" aria-label="Priya Nair screen switcher">
+                  <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/08-hire1-evidence-coaching.png" data-caption="Tab 2 vague-note coaching." aria-pressed="true">Audit</button>
+                  <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/05-hire1-panel-kit.png" data-caption="Tab 1 STAR rubric." aria-pressed="false">Kit</button>
+                  <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/09-hire1-human-approved.png" data-caption="Tab 3 human approval." aria-pressed="false">Approval</button>
+                  <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/10-confluence-decision-brief.png" data-caption="Confluence brief." aria-pressed="false">Brief</button>
+                </div>
+              </div>
+              <div class="screen-stage">
+                <img id="img-priya" src="screens/08-hire1-evidence-coaching.png" width="1207" height="723" alt="Priya Nair live evidence audit and vague-note coaching in Jira Production 3.0.0">
+                <p class="screen-caption" id="cap-img-priya">Tab 2 vague-note coaching.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-jordan" aria-labelledby="tab-jordan" hidden="until-found">
+            <div class="panel-inner">
+              <div class="panel-copy">
+                <h3>Calibration split</h3>
+                <p>Surfaces 2/4 versus 4/4 score gaps across interviewers.</p>
+              </div>
+              <div class="screen-stage">
+                <img src="screens/11-hire2-calibration-split.png" width="1207" height="723" alt="Jordan Alvarez Tab 2 calibration split warning showing 2/4 versus 4/4 across interviewers">
+                <p class="screen-caption">Split on HIRE-2.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-sam" aria-labelledby="tab-sam" hidden="until-found">
+            <div class="panel-inner">
+              <div class="panel-copy">
+                <h3>Bias gate</h3>
+                <p>Flags protected phrases and blocks offers until acknowledged.</p>
+                <div class="subview-controls" aria-label="Sam Rivera screen switcher">
+                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/12-hire3-bias-and-gate.png" data-caption="Bias risk flag." aria-pressed="true">Risk flag</button>
+                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/13-hire3-gate-blocked.png" data-caption="Blocked gate." aria-pressed="false">Gate block</button>
+                </div>
+              </div>
+              <div class="screen-stage">
+                <img id="img-sam" src="screens/12-hire3-bias-and-gate.png" width="1207" height="723" alt="Sam Rivera protected-characteristic risk flag and Tab 3 governance gate">
+                <p class="screen-caption" id="cap-img-sam">Bias risk flag.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-hub" aria-labelledby="tab-hub" hidden="until-found">
+            <div class="panel-inner">
+              <div class="panel-copy">
+                <h3>Guided demo</h3>
+                <p>Scans 50 issues for coverage, splits, and flags.</p>
+                <div class="subview-controls" aria-label="Hiring hub screen switcher">
+                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/02-hub-demo-seeder.png" data-caption="Guided demo modal." aria-pressed="true">Demo modal</button>
+                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/01-hub-overview.png" data-caption="Hiring Loop Hub." aria-pressed="false">Pipeline</button>
+                </div>
+              </div>
+              <div class="screen-stage">
+                <img id="img-hub" src="screens/02-hub-demo-seeder.png" width="1207" height="723" alt="Guided Load Fictional Demo Loop modal in Hiring Loop Hub">
+                <p class="screen-caption" id="cap-img-hub">Guided demo modal.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-multi" aria-labelledby="tab-multi" hidden="until-found">
+            <div class="panel-inner">
+              <div class="panel-copy">
+                <h3>Confluence launch</h3>
+                <p>Parses custom JD rows across 12 business competencies.</p>
+                <div class="subview-controls" aria-label="Confluence entry screen switcher">
+                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/04-confluence-modal.png" data-caption="Clinic JD." aria-pressed="true">Clinic JD</button>
+                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/14-multi-role-business-teams.png" data-caption="Business JD." aria-pressed="false">Business JD</button>
+                </div>
+              </div>
+              <div class="screen-stage">
+                <img id="img-multi" src="screens/04-confluence-modal.png" width="1207" height="723" alt="Confluence Start Hiring Loop in Jira modal previewing four competencies">
+                <p class="screen-caption" id="cap-img-multi">Clinic JD.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="architecture" class="band-white" aria-labelledby="arch-heading">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="arch-heading">Runs on Atlassian architecture</h2>
+        <p>Deterministic Forge Node 24 runtime, 7 minimal scopes, zero external API calls.</p>
+      </div>
+
+      <div class="diagram-frame">
+        <svg class="diagram-svg" viewBox="0 0 960 444" width="960" height="444" role="img" aria-labelledby="forge-architecture-title forge-architecture-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="forge-architecture-title">Interview Loop Kit Runs on Atlassian Forge Architecture</title>
+          <desc id="forge-architecture-desc">Three-tier zero-egress architecture connecting Jira and Confluence UI Kit surfaces through Forge Node.js 24 resolvers and deterministic engines to user-scoped REST APIs and an append-only Forge KVS decision log.</desc>
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-dot-ink"/>
+            </marker>
+            <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-sub-accent"/>
+            </marker>
+            <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-sub-blue"/>
+            </marker>
+          </defs>
+
+          <rect width="960" height="444" class="svg-paper"/>
+
+          <rect x="24" y="24" width="232" height="340" rx="8" class="svg-zone-neutral"/>
+          <rect x="36" y="28" width="136" height="16" rx="2" class="svg-paper"/>
+          <text x="104" y="40" class="svg-lbl-muted" text-anchor="middle">Atlassian UI Kit</text>
+
+          <rect x="336" y="24" width="256" height="340" rx="8" class="svg-zone-forge"/>
+          <rect x="348" y="28" width="184" height="16" rx="2" class="svg-paper"/>
+          <text x="440" y="40" class="svg-lbl-blue" text-anchor="middle">Forge Node 24 (zero egress)</text>
+
+          <rect x="688" y="24" width="248" height="340" rx="8" class="svg-zone-neutral"/>
+          <rect x="700" y="28" width="164" height="16" rx="2" class="svg-paper"/>
+          <text x="782" y="40" class="svg-lbl-muted" text-anchor="middle">Cloud APIs and KVS</text>
+
+          <line x1="236" y1="100" x2="354" y2="100" class="svg-line-muted" marker-end="url(#arrow)"/>
+          <rect x="268" y="76" width="56" height="16" rx="2" class="svg-paper"/>
+          <text x="296" y="88" class="svg-lbl-muted" text-anchor="middle">Invoke</text>
+
+          <path d="M 236,200 H 276 Q 284,200 284,192 V 128 Q 284,120 292,120 H 354" class="svg-line-muted" marker-end="url(#arrow)"/>
+          <path d="M 236,300 H 300 Q 308,300 308,292 V 148 Q 308,140 316,140 H 354" class="svg-line-muted" marker-end="url(#arrow)"/>
+
+          <line x1="464" y1="248" x2="464" y2="166" class="svg-line-dashed" marker-end="url(#arrow)"/>
+          <rect x="476" y="198" width="96" height="16" rx="2" class="svg-paper"/>
+          <text x="524" y="210" class="svg-lbl-muted" text-anchor="middle">No approval</text>
+
+          <line x1="572" y1="100" x2="706" y2="100" class="svg-line-link" marker-end="url(#arrow-link)"/>
+          <rect x="604" y="76" width="72" height="16" rx="2" class="svg-paper"/>
+          <text x="640" y="88" class="svg-lbl-blue" text-anchor="middle">asUser()</text>
+
+          <path d="M 572,120 H 636 Q 644,120 644,128 V 192 Q 644,200 652,200 H 706" class="svg-line-accent" marker-end="url(#arrow-accent)"/>
+          <rect x="652" y="152" width="44" height="16" rx="2" class="svg-paper"/>
+          <text x="674" y="164" class="svg-lbl-accent" text-anchor="middle">Log</text>
+
+          <path d="M 572,140 H 612 Q 620,140 620,148 V 292 Q 620,300 628,300 H 706" class="svg-line-link" marker-end="url(#arrow-link)"/>
+          <rect x="628" y="276" width="64" height="16" rx="2" class="svg-paper"/>
+          <text x="660" y="288" class="svg-lbl-blue" text-anchor="middle">Publish</text>
+
+          <rect x="44" y="64" width="192" height="72" rx="6" class="svg-paper"/>
+          <rect x="44" y="64" width="192" height="72" rx="6" class="svg-node-box"/>
+          <text x="140" y="96" class="svg-title-txt" text-anchor="middle">Jira Issue Panel</text>
+          <text x="140" y="116" class="svg-sub-txt" text-anchor="middle">jira:issuePanel</text>
+
+          <rect x="44" y="164" width="192" height="72" rx="6" class="svg-paper"/>
+          <rect x="44" y="164" width="192" height="72" rx="6" class="svg-node-box"/>
+          <text x="140" y="196" class="svg-title-txt" text-anchor="middle">Hiring Loop Hub</text>
+          <text x="140" y="216" class="svg-sub-txt" text-anchor="middle">jira:projectPage</text>
+
+          <rect x="44" y="264" width="192" height="72" rx="6" class="svg-paper"/>
+          <rect x="44" y="264" width="192" height="72" rx="6" class="svg-node-box"/>
+          <text x="140" y="296" class="svg-title-txt" text-anchor="middle">Confluence Entry</text>
+          <text x="140" y="316" class="svg-sub-txt" text-anchor="middle">confluence:contentAction</text>
+
+          <rect x="356" y="76" width="216" height="88" rx="6" class="svg-paper"/>
+          <rect x="356" y="76" width="216" height="88" rx="6" class="svg-node-focal-blue"/>
+          <text x="464" y="112" class="svg-title-bold" text-anchor="middle">Resolvers and Engines</text>
+          <text x="464" y="132" class="svg-sub-blue" text-anchor="middle">kitEngine / feedbackEngine</text>
+          <text x="464" y="150" class="svg-sub-txt" text-anchor="middle">readCurrentDecisionView()</text>
+
+          <rect x="356" y="248" width="216" height="88" rx="6" class="svg-paper"/>
+          <rect x="356" y="248" width="216" height="88" rx="6" class="svg-node-dashed"/>
+          <text x="464" y="284" class="svg-title-txt" text-anchor="middle">Optional Rovo and MCP</text>
+          <text x="464" y="304" class="svg-sub-txt" text-anchor="middle">rovo:agent / rovo:mcp</text>
+          <text x="464" y="322" class="svg-sub-txt" text-anchor="middle">Build, Analyze, Get only</text>
+
+          <rect x="708" y="64" width="208" height="72" rx="6" class="svg-paper"/>
+          <rect x="708" y="64" width="208" height="72" rx="6" class="svg-node-api"/>
+          <text x="812" y="96" class="svg-title-txt" text-anchor="middle">Jira Cloud REST v3</text>
+          <text x="812" y="116" class="svg-sub-blue" text-anchor="middle">3 user scopes (/myself)</text>
+
+          <rect x="708" y="164" width="208" height="72" rx="6" class="svg-paper"/>
+          <rect x="708" y="164" width="208" height="72" rx="6" class="svg-node-focal-accent"/>
+          <text x="812" y="196" class="svg-title-bold" text-anchor="middle">Forge KVS Decision Log</text>
+          <text x="812" y="216" class="svg-sub-accent" text-anchor="middle">storage:app (FAIL_IF_EXISTS)</text>
+
+          <rect x="708" y="264" width="208" height="72" rx="6" class="svg-paper"/>
+          <rect x="708" y="264" width="208" height="72" rx="6" class="svg-node-api"/>
+          <text x="812" y="296" class="svg-title-txt" text-anchor="middle">Confluence REST v2</text>
+          <text x="812" y="316" class="svg-sub-blue" text-anchor="middle">3 user scopes (fail-closed)</text>
+
+          <line x1="24" y1="388" x2="936" y2="388" class="svg-rule"/>
+          <rect x="24" y="404" width="14" height="14" rx="3" class="svg-node-focal-blue"/>
+          <text x="46" y="415" class="svg-legend-txt">Core Deterministic Engine</text>
+
+          <rect x="232" y="404" width="14" height="14" rx="3" class="svg-node-focal-accent"/>
+          <text x="254" y="415" class="svg-legend-txt">Append-Only Human Decision Log</text>
+
+          <line x1="472" y1="411" x2="500" y2="411" class="svg-line-link" marker-end="url(#arrow-link)"/>
+          <text x="510" y="415" class="svg-legend-txt">api.asUser() REST Call</text>
+
+          <line x1="680" y1="411" x2="708" y2="411" class="svg-line-dashed" marker-end="url(#arrow)"/>
+          <text x="718" y="415" class="svg-legend-txt">Optional Surface (0 AI Approval)</text>
+        </svg>
+      </div>
+
+      <div class="summary-strip">
+        <div class="summary-cell">
+          <h3>Seven scopes</h3>
+          <p>6 user REST scopes plus <span class="code-inline">storage:app</span>.</p>
+        </div>
+        <div class="summary-cell">
+          <h3>Zero egress</h3>
+          <p>Runs on Atlassian eligible on 3.0.0.</p>
+        </div>
+        <div class="summary-cell">
+          <h3>Optional Rovo</h3>
+          <p>Build, Analyze, Get; no AI approval.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="decision-model" class="band-soft" aria-labelledby="state-heading">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="state-heading">One decision model</h2>
+        <p>Panel, hub, actions, and briefs share <span class="code-inline">readCurrentDecisionView()</span>.</p>
+      </div>
+
+      <div class="diagram-frame">
+        <svg class="diagram-svg" viewBox="0 0 960 364" width="960" height="364" role="img" aria-labelledby="decision-state-title decision-state-desc" xmlns="http://www.w3.org/2000/svg">
+          <title id="decision-state-title">One Decision Model State Machine</title>
+          <desc id="decision-state-desc">State transitions across NONE, CURRENT, STALE, REJECTED, and UNAVAILABLE enforced identically across Issue Panel, Hiring Loop Hub, actions, and Confluence Decision Briefs.</desc>
+          <defs>
+            <marker id="st-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-dot-ink"/>
+            </marker>
+            <marker id="st-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-sub-accent"/>
+            </marker>
+            <marker id="st-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" class="svg-sub-blue"/>
+            </marker>
+          </defs>
+
+          <rect width="960" height="364" class="svg-paper"/>
+
+          <line x1="50" y1="112" x2="94" y2="112" class="svg-line-muted" marker-end="url(#st-arrow)"/>
+
+          <line x1="244" y1="112" x2="366" y2="112" class="svg-line-link" marker-end="url(#st-arrow-link)"/>
+          <rect x="260" y="88" width="92" height="16" rx="2" class="svg-paper"/>
+          <text x="306" y="100" class="svg-lbl-blue" text-anchor="middle">Log slot N+1</text>
+
+          <line x1="560" y1="112" x2="698" y2="112" class="svg-line-accent" marker-end="url(#st-arrow-accent)"/>
+          <rect x="576" y="88" width="104" height="16" rx="2" class="svg-paper"/>
+          <text x="628" y="100" class="svg-lbl-accent" text-anchor="middle">Evidence drift</text>
+
+          <path d="M 800,76 V 44 Q 800,36 792,36 H 472 Q 464,36 464,44 V 74" class="svg-line-link" marker-end="url(#st-arrow-link)"/>
+          <rect x="556" y="12" width="152" height="16" rx="2" class="svg-paper"/>
+          <text x="632" y="24" class="svg-lbl-blue" text-anchor="middle">Re-analyze and new slot</text>
+
+          <line x1="464" y1="148" x2="464" y2="218" class="svg-line-dashed" marker-end="url(#st-arrow)"/>
+          <rect x="476" y="176" width="108" height="16" rx="2" class="svg-paper"/>
+          <text x="530" y="188" class="svg-lbl-muted" text-anchor="middle">Same fp or race</text>
+
+          <line x1="800" y1="148" x2="800" y2="218" class="svg-line-dashed" marker-end="url(#st-arrow)"/>
+          <rect x="812" y="176" width="96" height="16" rx="2" class="svg-paper"/>
+          <text x="860" y="188" class="svg-lbl-muted" text-anchor="middle">KVS outage</text>
+
+          <circle cx="44" cy="112" r="6" class="svg-dot-ink"/>
+
+          <rect x="96" y="76" width="148" height="72" rx="8" class="svg-paper"/>
+          <rect x="96" y="76" width="148" height="72" rx="8" class="svg-node-soft"/>
+          <text x="170" y="108" class="svg-title-txt" text-anchor="middle">None</text>
+          <text x="170" y="128" class="svg-sub-txt" text-anchor="middle">Kit ready, 0 decisions</text>
+
+          <rect x="368" y="76" width="192" height="72" rx="8" class="svg-paper"/>
+          <rect x="368" y="76" width="192" height="72" rx="8" class="svg-node-focal-blue"/>
+          <text x="464" y="108" class="svg-title-bold" text-anchor="middle">Current</text>
+          <text x="464" y="128" class="svg-sub-blue" text-anchor="middle">latest fp == live fp</text>
+
+          <rect x="700" y="76" width="200" height="72" rx="8" class="svg-paper"/>
+          <rect x="700" y="76" width="200" height="72" rx="8" class="svg-node-focal-accent"/>
+          <text x="800" y="108" class="svg-title-bold" text-anchor="middle">Stale (Re-Review)</text>
+          <text x="800" y="128" class="svg-sub-accent" text-anchor="middle">JD or feedback changed</text>
+
+          <rect x="368" y="220" width="192" height="68" rx="8" class="svg-paper"/>
+          <rect x="368" y="220" width="192" height="68" rx="8" class="svg-node-box"/>
+          <text x="464" y="250" class="svg-title-txt" text-anchor="middle">Rejected (No Write)</text>
+          <text x="464" y="270" class="svg-sub-txt" text-anchor="middle">kitOutdated or conflict</text>
+
+          <rect x="700" y="220" width="200" height="68" rx="8" class="svg-paper"/>
+          <rect x="700" y="220" width="200" height="68" rx="8" class="svg-node-box"/>
+          <text x="800" y="250" class="svg-title-txt" text-anchor="middle">Unavailable</text>
+          <text x="800" y="270" class="svg-sub-txt" text-anchor="middle">Blocks write and brief</text>
+
+          <line x1="24" y1="312" x2="936" y2="312" class="svg-rule"/>
+          <text x="24" y="336" class="svg-legend-txt">Latest decision equals the highest log slot; history never becomes Current again.</text>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <section id="verification" class="band-white" aria-labelledby="verify-heading">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="verify-heading">Verified parity</h2>
+        <p>Production 3.0.0 (v3.5.1).</p>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="parity-table-caption" class="table-wrapper">
+        <table class="parity-table">
+          <caption id="parity-table-caption">Production 3.0.0 contracts</caption>
+          <thead>
+            <tr>
+              <th scope="col">Area</th>
+              <th scope="col">Verified</th>
+              <th scope="col">Boundary</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Scopes</th>
+              <td data-label="Verified">7 (<span class="code-inline">storage:app</span> + 6 user).</td>
+              <td data-label="Boundary">Zero egress.</td>
+            </tr>
+            <tr>
+              <th scope="row">Tests</th>
+              <td data-label="Verified">77/77 pass (30 audit).</td>
+              <td data-label="Boundary">In-memory mocks.</td>
+            </tr>
+            <tr>
+              <th scope="row">Storage</th>
+              <td data-label="Verified">Append-only log, live quotes.</td>
+              <td data-label="Boundary">No Jira props.</td>
+            </tr>
+            <tr>
+              <th scope="row">Caps</th>
+              <td data-label="Verified">50 issues; 500 comments.</td>
+              <td data-label="Boundary">Truncation blocks offers.</td>
+            </tr>
+            <tr>
+              <th scope="row">Rovo / MCP</th>
+              <td data-label="Verified">Build, Analyze, Get.</td>
+              <td data-label="Boundary">Zero AI approvals.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="quickstart" class="band-wash" aria-labelledby="quickstart-heading">
+    <div class="container quickstart-grid">
+      <div>
+        <div class="section-head">
+          <h2 id="quickstart-heading">Try on your site</h2>
+          <p>Zero CLI setup.</p>
+        </div>
+        <ol class="step-list">
+          <li><strong>Install</strong> (7 scopes).</li>
+          <li><strong>Open Hiring Loop Hub</strong>.</li>
+          <li><strong>Run Load Fictional Demo Loop</strong>.</li>
+        </ol>
+      </div>
+      <div class="cta-box">
+        <h3>Production 3.0.0</h3>
+        <p>v3.5.1 (<span class="code-inline">269a4bc</span>).</p>
+        <a class="btn-primary" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Forge</a>
+        <a class="link-action" href="https://github.com/janitestkr-collab/codegeist-interview-kit" target="_blank" rel="noopener">
+          <span>View source on GitHub</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-meta">
+      <strong>Interview Loop Kit, Codegeist 2026</strong>
+      <p>MIT license. Fictional data. AI-agent built; offline Kokoro-82M (Apache-2.0) voiceover.</p>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/docs/DECISION_MODEL.md" target="_blank" rel="noopener">Decision model</a>
+      <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a>
+      <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/SKILL.md" target="_blank" rel="noopener">MCP skill</a>
+      <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/README.md" target="_blank" rel="noopener">Documentation</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+  function activateTab(nextTab, moveFocus) {
+    tabs.forEach((tab, idx) => {
+      const active = tab === nextTab;
+      tab.setAttribute('aria-selected', String(active));
+      tab.setAttribute('tabindex', active ? '0' : '-1');
+      const panel = panels[idx];
+      if (panel) {
+        if (active) {
+          panel.removeAttribute('hidden');
+          panel.setAttribute('tabindex', '0');
+        } else {
+          panel.setAttribute('hidden', 'until-found');
+          panel.removeAttribute('tabindex');
+        }
+      }
+    });
+    nextTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (moveFocus) nextTab.focus();
+  }
+
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('click', () => activateTab(tab, false));
+    tab.addEventListener('keydown', (e) => {
+      let nextIdx = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        activateTab(tabs[nextIdx], true);
+      }
+    });
+  });
+
+  panels.forEach((panel, idx) => {
+    panel.addEventListener('beforematch', () => {
+      if (tabs[idx]) activateTab(tabs[idx], false);
+    });
+  });
+
+  document.querySelectorAll('.subview-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.target;
+      const img = document.getElementById(targetId);
+      const cap = document.getElementById('cap-' + targetId);
+      if (img && btn.dataset.src) img.src = btn.dataset.src;
+      if (cap && btn.dataset.caption) cap.textContent = btn.dataset.caption;
+      const group = btn.closest('.subview-controls');
+      if (group) {
+        group.querySelectorAll('.subview-btn').forEach((sibling) => {
+          sibling.setAttribute('aria-pressed', String(sibling === btn));
+        });
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>
