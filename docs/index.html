@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Interview Loop Kit: Structured Hiring Governance for Jira and Confluence</title>
-<meta name="description" content="Atlassian Forge app (Production 3.0.0) that turns Confluence job descriptions into structured interview kits and audits Jira feedback for evidence gaps while authenticated humans decide.">
+<meta name="description" content="Atlassian Forge app that turns Confluence job descriptions into structured interview kits, audits Jira feedback for evidence gaps, and flags prior decisions for re-review when evidence changes.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@500;700&display=swap" rel="stylesheet">
@@ -360,6 +360,7 @@ p {
   padding-block-start: var(--space-4);
   border-block-start: 1px solid var(--border-hairline);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
 
@@ -754,6 +755,7 @@ p {
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .parity-table caption {
@@ -1099,10 +1101,10 @@ p {
   <section class="hero" aria-labelledby="hero-heading">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <h1 id="hero-heading">Structured hiring loops inside Jira and Confluence</h1>
-        <p class="hero-lede">Audit interviewer feedback for evidence gaps while authenticated humans decide.</p>
+        <h1 id="hero-heading">Structured hiring loops in Jira and Confluence</h1>
+        <p class="hero-lede">Audit interviewer feedback and flag prior decisions when evidence changes.</p>
         <div class="hero-actions">
-          <a class="btn-primary" href="#quickstart">Try Production 3.0.0</a>
+          <a class="btn-primary" href="#quickstart">Try in Jira</a>
           <a class="btn-secondary" href="https://youtu.be/98bQ_Tls9zA" target="_blank" rel="noopener">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M5 3.5L13 8L5 12.5V3.5Z" fill="currentColor"/>
@@ -1121,7 +1123,7 @@ p {
           <img id="img-hero" src="screens/01-hub-overview.png" width="1920" height="1080" alt="Hiring Loop Hub inside Jira showing fictional candidates, evidence coverage, calibration splits, and human review status">
         </button>
         <div class="caption-row">
-          <p class="screen-caption" id="cap-img-hero">Hiring Loop Hub (Production 3.0.0).</p>
+          <p class="screen-caption" id="cap-img-hero">Hiring Loop Hub in Jira: coverage, splits, and review state.</p>
           <span class="zoom-cue" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/>
@@ -1136,8 +1138,8 @@ p {
   <section id="walkthrough" class="band-soft" aria-labelledby="walkthrough-heading">
     <div class="container">
       <div class="section-head">
-        <h2 id="walkthrough-heading">Production 3.0.0 workflow</h2>
-        <p>Fourteen live Jira and Confluence screens; click any to zoom.</p>
+        <h2 id="walkthrough-heading">See every guardrail live</h2>
+        <p>Fourteen live screens; click any to zoom.</p>
       </div>
 
       <div class="tabs-shell">
@@ -1156,7 +1158,7 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Evidence audit and guardrails</h3>
-                <p>Builds STAR rubrics and a Do-Not-Ask table, coaches vague notes, and binds approval to live evidence.</p>
+                <p>Builds STAR rubrics, coaches vague notes, and binds decisions to live evidence.</p>
                 <div class="subview-controls" aria-label="Priya Nair screen switcher">
                   <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/08-hire1-evidence-coaching.png" data-alt="Priya Nair Tab 2 live evidence audit and vague-note coaching inside Jira Production 3.0.0" data-caption="Tab 2 groups quotes, flags missing scores, and coaches vague notes." aria-pressed="true">Audit</button>
                   <button type="button" class="subview-btn" data-target="img-priya" data-src="screens/05-hire1-panel-kit.png" data-alt="Priya Nair Tab 1 structured interview kit with STAR questions and 1-4 scoring rubric" data-caption="Tab 1 pairs custom competencies with STAR probes and 1-4 rubrics." aria-pressed="false">Kit</button>
@@ -1187,14 +1189,14 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Panel calibration split</h3>
-                <p>Surfaces 2/4 versus 4/4 score disagreements across distinct interviewers so hiring panels resolve conflicting evidence before extending an offer.</p>
+                <p>Surfaces 2/4 vs 4/4 interviewer splits before teams extend an offer.</p>
               </div>
               <div class="screen-stage">
                 <button type="button" class="zoom-trigger" data-zoom-img="img-jordan" title="Click to zoom screenshot" aria-label="Zoom screenshot: Jordan Alvarez calibration split alert">
                   <img id="img-jordan" src="screens/11-hire2-calibration-split.png" width="1207" height="723" alt="Jordan Alvarez Tab 2 calibration split warning showing 2/4 versus 4/4 across interviewers">
                 </button>
                 <div class="caption-row">
-                  <p class="screen-caption" id="cap-img-jordan">Calibration split warning highlights a 2-point gap across interviewers on Jordan Alvarez.</p>
+                  <p class="screen-caption" id="cap-img-jordan">Highlights a 2-point split across interviewers on Jordan Alvarez.</p>
                   <span class="zoom-cue" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                       <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/>
@@ -1210,10 +1212,10 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Protected-characteristic bias gate</h3>
-                <p>Flags explicit protected-characteristic phrasing in interviewer notes and holds offer approval behind an explicit human accountability gate.</p>
+                <p>Flags protected-characteristic notes and holds offers behind a human gate.</p>
                 <div class="subview-controls" aria-label="Sam Rivera screen switcher">
-                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/12-hire3-bias-and-gate.png" data-alt="Sam Rivera high-severity protected-characteristic risk flag in Tab 2" data-caption="High-severity bias flag surfaces protected-characteristic phrasing for human review." aria-pressed="true">Risk flag</button>
-                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/13-hire3-gate-blocked.png" data-alt="Sam Rivera Tab 3 governance gate blocking offer approval until acknowledged" data-caption="Governance gate disables offer approval until flags are explicitly acknowledged." aria-pressed="false">Gate block</button>
+                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/12-hire3-bias-and-gate.png" data-alt="Sam Rivera high-severity protected-characteristic risk flag in Tab 2" data-caption="Flags protected-characteristic phrasing for human review." aria-pressed="true">Risk flag</button>
+                  <button type="button" class="subview-btn" data-target="img-sam" data-src="screens/13-hire3-gate-blocked.png" data-alt="Sam Rivera Tab 3 governance gate blocking offer approval until acknowledged" data-caption="Holds offer approval until flags are explicitly acknowledged." aria-pressed="false">Gate block</button>
                 </div>
               </div>
               <div class="screen-stage">
@@ -1221,7 +1223,7 @@ p {
                   <img id="img-sam" src="screens/12-hire3-bias-and-gate.png" width="1207" height="723" alt="Sam Rivera high-severity protected-characteristic risk flag in Tab 2">
                 </button>
                 <div class="caption-row">
-                  <p class="screen-caption" id="cap-img-sam">High-severity bias flag surfaces protected-characteristic phrasing for human review.</p>
+                  <p class="screen-caption" id="cap-img-sam">Flags protected-characteristic phrasing for human review.</p>
                   <span class="zoom-cue" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                       <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/>
@@ -1237,10 +1239,10 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Hiring Loop Hub and guided demo</h3>
-                <p>Compares candidates across the 50 most recently updated project issues and loads three fictional demo candidates directly in Jira with zero CLI setup.</p>
+                <p>Compares up to 50 issues and seeds three fictional candidates with zero CLI.</p>
                 <div class="subview-controls" aria-label="Hiring hub screen switcher">
-                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/02-hub-demo-seeder.png" data-alt="Guided Load Fictional Demo Loop modal inside Jira Hiring Loop Hub" data-caption="Confirmation modal seeds fictional candidates into Jira or a chosen Confluence space." aria-pressed="true">Demo modal</button>
-                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/01-hub-overview.png" data-alt="Hiring Loop Hub project dashboard comparing candidate coverage and flags" data-caption="Project hub tracks evidence coverage, splits, bias warnings, and review status." aria-pressed="false">Pipeline</button>
+                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/02-hub-demo-seeder.png" data-alt="Guided Load Fictional Demo Loop modal inside Jira Hiring Loop Hub" data-caption="Modal seeds fictional candidates into Jira or Confluence." aria-pressed="true">Demo modal</button>
+                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/01-hub-overview.png" data-alt="Hiring Loop Hub project dashboard comparing candidate coverage and flags" data-caption="Hub tracks coverage, splits, bias warnings, and review state." aria-pressed="false">Pipeline</button>
                 </div>
               </div>
               <div class="screen-stage">
@@ -1248,7 +1250,7 @@ p {
                   <img id="img-hub" src="screens/02-hub-demo-seeder.png" width="1920" height="1080" alt="Guided Load Fictional Demo Loop modal inside Jira Hiring Loop Hub">
                 </button>
                 <div class="caption-row">
-                  <p class="screen-caption" id="cap-img-hub">Confirmation modal seeds fictional candidates into Jira or a chosen Confluence space.</p>
+                  <p class="screen-caption" id="cap-img-hub">Modal seeds fictional candidates into Jira or Confluence.</p>
                   <span class="zoom-cue" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                       <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/>
@@ -1264,11 +1266,11 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Bidirectional Confluence launch</h3>
-                <p>Parses custom competencies directly from any Confluence job description and creates a linked Jira candidate across 12 healthcare and business domains.</p>
+                <p>Parses Confluence JDs into Jira loops across 12 healthcare and business competencies.</p>
                 <div class="subview-controls" aria-label="Confluence entry screen switcher">
-                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/04-confluence-modal.png" data-alt="Confluence Start Hiring Loop in Jira modal previewing four competencies" data-caption="Start Hiring Loop modal previews four parsed competencies before creating a Jira issue." aria-pressed="true">Clinic launch</button>
-                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/03-confluence-jd.png" data-alt="Confluence source job description page for Oakridge Pediatric Clinic" data-caption="Source Confluence job description defines responsibilities, schedule, and custom criteria." aria-pressed="false">Source JD</button>
-                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/14-multi-role-business-teams.png" data-alt="Multi-role Business Teams Confluence job description launch preview" data-caption="Adapts automatically to general Business Teams roles across sales, ops, and support." aria-pressed="false">Business teams</button>
+                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/04-confluence-modal.png" data-alt="Confluence Start Hiring Loop in Jira modal previewing four competencies" data-caption="Previews four parsed competencies before creating a Jira issue." aria-pressed="true">Clinic launch</button>
+                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/03-confluence-jd.png" data-alt="Confluence source job description page for Oakridge Pediatric Clinic" data-caption="Confluence JD defines responsibilities, schedule, and custom criteria." aria-pressed="false">Source JD</button>
+                  <button type="button" class="subview-btn" data-target="img-multi" data-src="screens/14-multi-role-business-teams.png" data-alt="Multi-role Business Teams Confluence job description launch preview" data-caption="Adapts to Business Teams roles across sales, ops, and support." aria-pressed="false">Business teams</button>
                 </div>
               </div>
               <div class="screen-stage">
@@ -1276,7 +1278,7 @@ p {
                   <img id="img-multi" src="screens/04-confluence-modal.png" width="1920" height="1080" alt="Confluence Start Hiring Loop in Jira modal previewing four competencies">
                 </button>
                 <div class="caption-row">
-                  <p class="screen-caption" id="cap-img-multi">Start Hiring Loop modal previews four parsed competencies before creating a Jira issue.</p>
+                  <p class="screen-caption" id="cap-img-multi">Previews four parsed competencies before creating a Jira issue.</p>
                   <span class="zoom-cue" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                       <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/>
@@ -1296,7 +1298,7 @@ p {
     <div class="container">
       <div class="section-head">
         <h2 id="arch-heading">Runs on Atlassian architecture</h2>
-        <p>Forge Node 24 runtime, seven scopes, zero external API calls.</p>
+        <p>Forge Node 24, seven scopes, zero external APIs.</p>
       </div>
 
       <div class="diagram-shell">
@@ -1424,11 +1426,11 @@ p {
         </div>
         <div class="summary-cell">
           <h3>Zero egress</h3>
-          <p>Runs on Atlassian eligible on 3.0.0.</p>
+          <p>Runs on Atlassian eligible.</p>
         </div>
         <div class="summary-cell">
           <h3>Optional Rovo</h3>
-          <p>Build, Analyze, Get; zero AI approvals.</p>
+          <p>Build, Analyze, Get (read-only); zero approvals.</p>
         </div>
       </div>
     </div>
@@ -1438,7 +1440,7 @@ p {
     <div class="container">
       <div class="section-head">
         <h2 id="state-heading">One decision model</h2>
-        <p>Panel, hub, actions, and briefs share <span class="code-inline">readCurrentDecisionView()</span>.</p>
+        <p>Shared <span class="code-inline">readCurrentDecisionView()</span> flags Re-Review Required across every surface.</p>
       </div>
 
       <div class="diagram-shell">
@@ -1526,13 +1528,13 @@ p {
   <section id="verification" class="band-white" aria-labelledby="verify-heading">
     <div class="container">
       <div class="section-head">
-        <h2 id="verify-heading">Verified parity</h2>
-        <p>Production 3.0.0 governance contracts.</p>
+        <h2 id="verify-heading">Verified boundaries</h2>
+        <p>77 offline tests pass.</p>
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="parity-table-caption" class="table-wrapper">
         <table class="parity-table">
-          <caption id="parity-table-caption">Production 3.0.0 contracts</caption>
+          <caption id="parity-table-caption">Contracts</caption>
           <thead>
             <tr>
               <th scope="col">Area</th>
@@ -1542,19 +1544,19 @@ p {
           </thead>
           <tbody>
             <tr>
-              <th scope="row">Scopes</th>
-              <td data-label="Verified">Six user scopes plus storage.</td>
+              <th scope="row">Permissions</th>
+              <td data-label="Verified">7 scopes; Transition/Admin approves.</td>
               <td data-label="Boundary">Zero egress.</td>
             </tr>
             <tr>
               <th scope="row">Tests</th>
-              <td data-label="Verified">77/77 pass (30 audit).</td>
-              <td data-label="Boundary">In-memory mocks.</td>
+              <td data-label="Verified">77/77 pass.</td>
+              <td data-label="Boundary">Offline mocks.</td>
             </tr>
             <tr>
               <th scope="row">Storage</th>
               <td data-label="Verified">Append-only log, live quotes.</td>
-              <td data-label="Boundary">Zero Jira entity property writes.</td>
+              <td data-label="Boundary">Zero properties.</td>
             </tr>
             <tr>
               <th scope="row">Limits</th>
@@ -1562,7 +1564,7 @@ p {
               <td data-label="Boundary">Truncation blocks offers.</td>
             </tr>
             <tr>
-              <th scope="row">Rovo and MCP</th>
+              <th scope="row">Rovo / MCP</th>
               <td data-label="Verified">Build, Analyze, Get.</td>
               <td data-label="Boundary">Zero AI approvals.</td>
             </tr>
@@ -1577,24 +1579,24 @@ p {
       <div>
         <div class="section-head">
           <h2 id="quickstart-heading">Try on your site</h2>
-          <p>No CLI or Rovo needed.</p>
+          <p>Jira and Confluence, same site.</p>
         </div>
         <ol class="step-list">
-          <li><strong>Install</strong> (7 scopes).</li>
-          <li><strong>Open Hiring Loop Hub</strong>.</li>
-          <li><strong>Load Fictional Demo Loop</strong>.</li>
+          <li><strong>Demo:</strong> <strong>Hiring Loop Hub</strong> (Transition/Admin approves), Jira-only.</li>
+          <li><strong>Re-Review:</strong> Hold Priya, post score, reload.</li>
+          <li><strong>Rovo Get:</strong> Run <span class="code-inline">get-interview-kit</span> first.</li>
         </ol>
       </div>
       <div class="cta-box">
-        <h3>Production 3.0.0</h3>
-        <p>v3.5.1, Runs on Atlassian eligible.</p>
+        <h3>Atlassian Forge</h3>
+        <p>v3.5.1, Runs on Atlassian.</p>
         <div class="cta-actions">
           <a class="btn-primary" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Forge</a>
           <a class="btn-secondary" href="https://youtu.be/98bQ_Tls9zA" target="_blank" rel="noopener">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M5 3.5L13 8L5 12.5V3.5Z" fill="currentColor"/>
             </svg>
-            <span>Watch Demo (3:57)</span>
+            <span>Watch Live Demo (3:57)</span>
           </a>
         </div>
         <div class="cta-links">
@@ -1632,7 +1634,7 @@ p {
   <div class="container footer-inner">
     <div class="footer-meta">
       <strong>Interview Loop Kit, Codegeist 2026</strong>
-      <p>MIT. Fictional data. AI-built; Kokoro-82M (Apache-2.0) voiceover, procedural BGM/SFX, captions.</p>
+      <p>Scope: 50 issues, 500 comments; Rovo optional. MIT, fictional data, AI-built, Kokoro-82M.</p>
     </div>
     <div class="footer-links">
       <a href="https://youtu.be/98bQ_Tls9zA" target="_blank" rel="noopener">Watch Live Demo (3:57)</a>
