@@ -23,8 +23,8 @@ import { invoke, router, view } from '@forge/bridge';
 
 const cardStyle = xcss({
   padding: 'space.200',
-  backgroundColor: 'elevation.surface.raised',
-  borderRadius: 'border.radius.200',
+  backgroundColor: 'elevation.surface',
+  borderRadius: 'radius.large',
   borderStyle: 'solid',
   borderWidth: 'border.width',
   borderColor: 'color.border'
@@ -33,7 +33,17 @@ const cardStyle = xcss({
 const subtleBoxStyle = xcss({
   padding: 'space.150',
   backgroundColor: 'elevation.surface.sunken',
-  borderRadius: 'border.radius.100'
+  borderRadius: 'radius.medium',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderColor: 'color.border'
+});
+
+const footerStyle = xcss({
+  paddingBlockStart: 'space.150',
+  borderTopStyle: 'solid',
+  borderTopWidth: 'border.width',
+  borderTopColor: 'color.border'
 });
 
 const ConfluenceActionApp = () => {
@@ -126,7 +136,7 @@ const ConfluenceActionApp = () => {
       <Box padding="space.250">
         <Inline space="space.100" alignBlock="center">
           <Spinner size="medium" />
-          <Text>Reading Confluence job description and Jira projects...</Text>
+          <Text color="color.text.subtle">Reading Confluence job description and Jira projects...</Text>
         </Inline>
       </Box>
     );
@@ -138,12 +148,13 @@ const ConfluenceActionApp = () => {
   }));
 
   return (
-    <Box padding="space.200">
+    <Box padding="space.250">
       <Stack space="space.200">
+        {/* Clean Open Header */}
         <Stack space="space.050">
           <Heading size="medium">Start Hiring Loop in Jira</Heading>
-          <Text size="small">
-            Turn this Confluence job description into a Jira candidate issue with a pre-built structured interview kit (4 competencies, STAR questions, 1–4 rubric, and Do-Not-Ask guardrails).
+          <Text size="small" color="color.text.subtle">
+            Create a Jira candidate issue linked to this job description with a pre-built structured interview kit (4 competencies, STAR questions, 1–4 rubric, and Do-Not-Ask guardrails).
           </Text>
         </Stack>
 
@@ -157,8 +168,8 @@ const ConfluenceActionApp = () => {
           <Stack space="space.150">
             <SectionMessage appearance="success" title={`Hiring Loop Created: ${createdResult.issueKey}`}>
               <Stack space="space.075">
-                <Text>{createdResult.summary}</Text>
-                <Text size="small">
+                <Text weight="medium">{createdResult.summary}</Text>
+                <Text size="small" color="color.text.subtle">
                   Linked Confluence JD Page ID {state?.page?.id || ''} ({createdResult.competencyCount} competencies detected; full kit auto-initializes in Jira storage when opened)
                   {createdResult.subtasksCreated > 0
                     ? ` and ${createdResult.subtasksCreated} role-based interview task(s) created.`
@@ -186,17 +197,19 @@ const ConfluenceActionApp = () => {
           </Stack>
         ) : (
           <Stack space="space.200">
-            {/* JD Preview */}
+            {/* Calm Monochrome JD Summary */}
             {state?.page ? (
               <Box xcss={subtleBoxStyle}>
                 <Stack space="space.100">
                   <Inline spread="space-between" alignBlock="center" shouldWrap>
-                    <Text weight="bold">Source JD: {state.page.title}</Text>
+                    <Text weight="semibold">{state.page.title}</Text>
                     {state.preview?.workplaceSetting ? (
-                      <Lozenge appearance="new">{state.preview.workplaceSetting}</Lozenge>
+                      <Lozenge appearance="default">{state.preview.workplaceSetting}</Lozenge>
                     ) : null}
                   </Inline>
-                  <Text size="small">Page ID: {state.page.id} — Competencies to be generated:</Text>
+                  <Text size="small" color="color.text.subtle">
+                    Source Page ID {state.page.id} · Competencies to be generated:
+                  </Text>
                   <List type="unordered">
                     {(state.preview?.competencies || []).map((c) => (
                       <ListItem key={c.id}>
@@ -208,7 +221,7 @@ const ConfluenceActionApp = () => {
               </Box>
             ) : null}
 
-            {/* Form */}
+            {/* Clean Hairline Form */}
             <Box xcss={cardStyle}>
               <Stack space="space.150">
                 <Box>
@@ -264,6 +277,13 @@ const ConfluenceActionApp = () => {
             </Box>
           </Stack>
         )}
+
+        {/* Quiet Human-in-the-Loop Footer */}
+        <Box xcss={footerStyle}>
+          <Text size="small" color="color.text.subtlest">
+            Draft kits only — Interview Loop Kit never recommends Hire/No-Hire. Data stays in Atlassian.
+          </Text>
+        </Box>
       </Stack>
     </Box>
   );

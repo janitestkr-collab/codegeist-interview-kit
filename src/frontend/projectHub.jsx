@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
-  Badge,
   Box,
   Button,
   Checkbox,
@@ -17,7 +16,6 @@ import ForgeReconciler, {
   ModalHeader,
   ModalTitle,
   ModalTransition,
-  ProgressBar,
   SectionMessage,
   Select,
   Spinner,
@@ -30,61 +28,184 @@ import ForgeReconciler, {
 import { invoke, NavigationTarget, router } from '@forge/bridge';
 import { applyLoadResult } from './loadResult';
 
-const cardStyle = xcss({
-  padding: 'space.200',
-  backgroundColor: 'elevation.surface.raised',
-  borderRadius: 'border.radius.200',
+const kpiStripStyle = xcss({
+  paddingBlock: 'space.200',
+  paddingInline: 'space.250',
+  backgroundColor: 'elevation.surface',
+  borderRadius: 'radius.large',
   borderStyle: 'solid',
   borderWidth: 'border.width',
   borderColor: 'color.border'
 });
 
-const kpiCardStyle = xcss({
-  padding: 'space.150',
+const kpiItemFirstStyle = xcss({
+  paddingInlineEnd: 'space.300'
+});
+
+const kpiItemDividedStyle = xcss({
+  paddingInline: 'space.300',
+  borderLeftStyle: 'solid',
+  borderLeftWidth: 'border.width',
+  borderLeftColor: 'color.border'
+});
+
+const filterBarStyle = xcss({
+  padding: 'space.050',
   backgroundColor: 'elevation.surface.sunken',
-  borderRadius: 'border.radius.100',
+  borderRadius: 'radius.medium',
   borderStyle: 'solid',
   borderWidth: 'border.width',
   borderColor: 'color.border'
+});
+
+const avatarMonogramStyle = xcss({
+  paddingInline: 'space.075',
+  paddingBlock: 'space.025',
+  backgroundColor: 'color.background.neutral',
+  borderRadius: 'radius.full'
+});
+
+const emptyCardStyle = xcss({
+  padding: 'space.250',
+  backgroundColor: 'elevation.surface',
+  borderRadius: 'radius.large',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderColor: 'color.border'
+});
+
+const footerStyle = xcss({
+  paddingBlockStart: 'space.150',
+  borderTopStyle: 'solid',
+  borderTopWidth: 'border.width',
+  borderTopColor: 'color.border'
 });
 
 const FILTER_OPTIONS = [
-  { key: 'ALL', label: 'All Candidates' },
-  { key: 'NEEDS_EVIDENCE', label: 'Needs Evidence / Flags' },
-  { key: 'CALIBRATION_GAP', label: 'Calibration Split' },
-  { key: 'BIAS_RISK', label: 'Bias Risk' },
-  { key: 'REVIEWED', label: 'Human Reviewed' }
+  { key: 'ALL', label: 'All' },
+  { key: 'BLOCKED', label: 'Blocked' },
+  { key: 'READY', label: 'Ready' }
 ];
 
-function approvalAppearance(candidate) {
-  if (candidate.sourceAccessRestricted) {
-    return { label: 'Source JD Access Restricted', appearance: 'default' };
+function extractCandidateDisplayName(summary, fallbackKey) {
+  const raw = String(summary || '').trim();
+  if (!raw) return fallbackKey || 'Candidate';
+  const stripped = raw
+    .replace(/^Candidate\s*:\s*/i, '')
+    .replace(/\s*\(Fictional\)\s*$/i, '')
+    .trim();
+  const dashIdx = stripped.indexOf(' — ');
+  if (dashIdx > 0) {
+    return stripped.slice(0, dashIdx).trim();
   }
-  if (candidate.decisionReadStatus === 'UNAVAILABLE') {
-    return { label: 'Decision Status Unavailable', appearance: 'removed' };
-  }
-  if (candidate.approvalDecision) {
-    if (!candidate.approvalIsCurrent) {
-      return {
-        label: `Re-Review Required (Prior: ${candidate.approvalDecision.replace(/_/g, ' ')})`,
-        appearance: 'moved'
-      };
-    }
+  return stripped || raw;
+}
+
+function makeInitials(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '??';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function pluralize(count, singular, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/**
+ * Single classification source for the 3-KPI strip, All|Blocked|Ready filters, and table status badges.
+ * Guarantees Active Loops = Ready for Debrief + Blocked on Evidence.
+ */
+function classifyCandidateHubState(c) {
+  if (c.sourceAccessRestricted) {
     return {
-      label: candidate.approvalDecision.replace(/_/g, ' '),
-      appearance: candidate.approvalDecision === 'DO_NOT_PROCEED' ? 'removed' : 'success'
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: 'Source JD access restricted'
     };
   }
-  if (!candidate.hasKit) {
-    return { label: 'No Kit Yet', appearance: 'default' };
+  if (c.decisionReadStatus === 'UNAVAILABLE') {
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: 'Decision status unavailable'
+    };
   }
-  if (!candidate.hasMemo) {
-    return { label: 'Kit Ready — Pending Feedback', appearance: 'inprogress' };
+  if (c.approvalDecision && !c.approvalIsCurrent) {
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'RE-REVIEW',
+      statusAppearance: 'moved',
+      gatesSummary: 'Evidence changed since prior decision'
+    };
   }
-  if (candidate.evidenceReadiness === 'READY_FOR_HUMAN_DECISION') {
-    return { label: 'Ready for Human Decision', appearance: 'inprogress' };
+  if (!c.hasKit) {
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: 'Interview kit not built'
+    };
   }
-  return { label: 'Draft — Needs Evidence', appearance: 'moved' };
+  if (!c.hasMemo) {
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: 'Awaiting feedback analysis'
+    };
+  }
+  if (c.memoIsStale) {
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: 'Memo out of date · re-analyze'
+    };
+  }
+
+  const hasBlockers =
+    c.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION' ||
+    (c.vagueFlagCount || 0) > 0 ||
+    (c.biasFlagCount || 0) > 0 ||
+    (c.missingScoreCount || 0) > 0 ||
+    (c.calibrationGapCount || 0) > 0;
+
+  if (hasBlockers) {
+    const parts = [];
+    if ((c.vagueFlagCount || 0) > 0) parts.push(`${c.vagueFlagCount} vague`);
+    if ((c.biasFlagCount || 0) > 0) parts.push(pluralize(c.biasFlagCount, 'bias flag'));
+    if ((c.calibrationGapCount || 0) > 0) parts.push(pluralize(c.calibrationGapCount, 'calibration split'));
+    if ((c.missingScoreCount || 0) > 0) parts.push(`${c.missingScoreCount} missing`);
+    if (parts.length === 0) parts.push('Needs observable evidence');
+    return {
+      bucket: 'BLOCKED',
+      statusLabel: 'BLOCKED',
+      statusAppearance: 'removed',
+      gatesSummary: parts.join(' · ')
+    };
+  }
+
+  if (c.approvalDecision && c.approvalIsCurrent) {
+    return {
+      bucket: 'READY',
+      statusLabel: c.approvalDecision === 'DO_NOT_PROCEED' ? 'DECLINED' : 'APPROVED',
+      statusAppearance: c.approvalDecision === 'DO_NOT_PROCEED' ? 'removed' : 'success',
+      gatesSummary: `0 vague · 0 bias flags`
+    };
+  }
+
+  return {
+    bucket: 'READY',
+    statusLabel: 'READY',
+    statusAppearance: 'success',
+    gatesSummary: '0 vague · 0 bias flags'
+  };
 }
 
 const ProjectHubApp = () => {
@@ -129,8 +250,8 @@ const ProjectHubApp = () => {
 
   const openIssue = (issueKey) => {
     router.open({ target: NavigationTarget.Issue, issueKey }).catch(() => {
-      const base = productContext?.siteUrl || '';
-      router.open(`${base}/browse/${issueKey}`);
+      const base = (productContext?.siteUrl || '').replace(/\/+$/, '');
+      router.open(base ? `${base}/browse/${issueKey}` : `/browse/${issueKey}`);
     });
   };
 
@@ -202,26 +323,30 @@ const ProjectHubApp = () => {
   // No substitute zeros: KPIs and rows render only from a successful load
   const kpis = state?.kpis || null;
 
+  const classifiedCandidates = useMemo(
+    () => candidates.map((c) => ({ candidate: c, hubState: classifyCandidateHubState(c) })),
+    [candidates]
+  );
+
+  const readyCount = useMemo(
+    () => classifiedCandidates.filter((item) => item.hubState.bucket === 'READY').length,
+    [classifiedCandidates]
+  );
+
+  const blockedCount = useMemo(
+    () => classifiedCandidates.filter((item) => item.hubState.bucket === 'BLOCKED').length,
+    [classifiedCandidates]
+  );
+
   const filteredCandidates = useMemo(() => {
-    switch (filter) {
-      case 'NEEDS_EVIDENCE':
-        return candidates.filter(
-          (c) =>
-            c.biasFlagCount > 0 ||
-            c.missingScoreCount > 0 ||
-            c.vagueFlagCount > 0 ||
-            c.evidenceReadiness === 'NEEDS_MORE_EVIDENCE'
-        );
-      case 'CALIBRATION_GAP':
-        return candidates.filter((c) => c.calibrationGapCount > 0);
-      case 'BIAS_RISK':
-        return candidates.filter((c) => c.biasFlagCount > 0);
-      case 'REVIEWED':
-        return candidates.filter((c) => Boolean(c.approvalDecision));
-      default:
-        return candidates;
+    if (filter === 'BLOCKED') {
+      return classifiedCandidates.filter((item) => item.hubState.bucket === 'BLOCKED');
     }
-  }, [candidates, filter]);
+    if (filter === 'READY') {
+      return classifiedCandidates.filter((item) => item.hubState.bucket === 'READY');
+    }
+    return classifiedCandidates;
+  }, [classifiedCandidates, filter]);
 
   const spaceOptions = [
     { label: 'Jira descriptions only (do not write to Confluence)', value: '__jira_only__' },
@@ -236,7 +361,7 @@ const ProjectHubApp = () => {
       <Box padding="space.300">
         <Inline space="space.100" alignBlock="center">
           <Spinner size="medium" />
-          <Text>Loading Hiring Loop Hub...</Text>
+          <Text color="color.text.subtle">Loading Hiring Loop Hub...</Text>
         </Inline>
       </Box>
     );
@@ -244,17 +369,18 @@ const ProjectHubApp = () => {
 
   const tableHead = {
     cells: [
-      { key: 'candidate', content: 'Candidate & Role' },
-      { key: 'coverage', content: 'Score Coverage & Avg' },
-      { key: 'flags', content: 'Evidence Quality Flags' },
-      { key: 'workflow', content: 'Sub-tasks & Docs' },
-      { key: 'decision', content: 'Human Decision Status' }
+      { key: 'candidate', content: 'Candidate / Issue' },
+      { key: 'role', content: 'Role' },
+      { key: 'coverage', content: 'Coverage' },
+      { key: 'gates', content: 'Evidence Gates' },
+      { key: 'status', content: 'Status' },
+      { key: 'action', content: 'Action' }
     ]
   };
 
-  const tableRows = filteredCandidates.map((c) => {
-    const decisionBadge = approvalAppearance(c);
-    const coverageRatio = c.competencyCount > 0 ? c.scoredCount / c.competencyCount : 0;
+  const tableRows = filteredCandidates.map(({ candidate: c, hubState }) => {
+    const displayName = extractCandidateDisplayName(c.summary, c.key);
+    const initials = makeInitials(displayName);
 
     return {
       key: c.key,
@@ -262,158 +388,88 @@ const ProjectHubApp = () => {
         {
           key: 'candidate',
           content: (
-            <Stack space="space.050">
-              <Inline space="space.075" alignBlock="center" shouldWrap>
-                <Button appearance="link" spacing="none" onClick={() => openIssue(c.key)}>
-                  {c.key}
-                </Button>
-                {c.isDemo ? <Lozenge appearance="new">Fictional Demo</Lozenge> : null}
-              </Inline>
-              <Text weight="bold">{c.summary}</Text>
-              <Text size="small">Role: {c.roleTitle}</Text>
-            </Stack>
-          )
-        },
-        {
-          key: 'coverage',
-          content: c.hasKit ? (
-            <Stack space="space.075">
-              <Text weight="bold">
-                {c.scoredCount} / {c.competencyCount} competencies
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Box xcss={avatarMonogramStyle}>
+                <Text size="small" weight="semibold" color="color.text.subtle">
+                  {initials}
+                </Text>
+              </Box>
+              <Text weight="semibold">{displayName}</Text>
+              <Text size="small" color="color.text.subtlest">
+                · {c.key}
               </Text>
-              <ProgressBar
-                ariaLabel={`Score coverage for ${c.key}`}
-                value={coverageRatio}
-                appearance={coverageRatio >= 1 ? 'success' : 'default'}
-              />
-              <Text size="small">
-                {c.averageScore !== null ? `Avg score: ${c.averageScore} / 4` : 'No numeric scores yet'}
-              </Text>
-            </Stack>
-          ) : (
-            <Lozenge appearance="default">No Kit</Lozenge>
-          )
-        },
-        {
-          key: 'flags',
-          content: (
-            <Inline space="space.075" shouldWrap>
-              {c.biasFlagCount > 0 ? (
-                <Lozenge appearance="removed">{c.biasFlagCount} Bias Risk</Lozenge>
-              ) : null}
-              {c.calibrationGapCount > 0 ? (
-                <Lozenge appearance="moved">{c.calibrationGapCount} Calibration Split</Lozenge>
-              ) : null}
-              {c.missingScoreCount > 0 ? (
-                <Lozenge appearance="removed">{c.missingScoreCount} Missing Score</Lozenge>
-              ) : null}
-              {c.vagueFlagCount > 0 ? (
-                <Lozenge appearance="moved">{c.vagueFlagCount} Vague Note(s)</Lozenge>
-              ) : null}
-              {c.hasMemo &&
-              c.biasFlagCount === 0 &&
-              c.calibrationGapCount === 0 &&
-              c.missingScoreCount === 0 &&
-              c.vagueFlagCount === 0 ? (
-                <Lozenge appearance="success">Clean Evidence</Lozenge>
-              ) : null}
-              {!c.hasMemo ? <Text size="small">Not analyzed</Text> : null}
             </Inline>
           )
         },
         {
-          key: 'workflow',
-          content: (
-            <Stack space="space.050">
-              <Text size="small">
-                Interviewer sub-tasks: {c.subtaskCount > 0 ? `${c.subtaskCount} assigned` : 'Not created'}
-              </Text>
-              <Inline space="space.050" shouldWrap>
-                {c.hasPublishedKit ? <Lozenge appearance="inprogress">Kit in Confluence</Lozenge> : null}
-                {c.hasPublishedDecision ? (
-                  <Lozenge appearance="success">Brief in Confluence</Lozenge>
-                ) : null}
-                {!c.hasPublishedKit && !c.hasPublishedDecision ? (
-                  <Text size="small">Confluence: Not published</Text>
-                ) : null}
-              </Inline>
-            </Stack>
+          key: 'role',
+          content: <Text>{c.roleTitle}</Text>
+        },
+        {
+          key: 'coverage',
+          content: c.hasKit ? (
+            <Text>
+              {c.scoredCount} / {c.competencyCount} scored
+            </Text>
+          ) : (
+            <Text color="color.text.subtlest">No kit</Text>
           )
         },
         {
-          key: 'decision',
+          key: 'gates',
+          content: <Text color="color.text.subtle">{hubState.gatesSummary}</Text>
+        },
+        {
+          key: 'status',
           content: (
-            <Stack space="space.050">
-              <Lozenge appearance={decisionBadge.appearance}>{decisionBadge.label}</Lozenge>
-              <Button appearance="subtle" spacing="compact" onClick={() => openIssue(c.key)}>
-                Open Issue Panel
-              </Button>
-            </Stack>
+            <Lozenge appearance={hubState.statusAppearance}>
+              {hubState.statusLabel}
+            </Lozenge>
+          )
+        },
+        {
+          key: 'action',
+          content: (
+            <Button appearance="link" spacing="none" onClick={() => openIssue(c.key)}>
+              Open Issue →
+            </Button>
           )
         }
       ]
     };
   });
 
+  const hasActiveLoops = candidates.length > 0;
+
   return (
-    <Box padding="space.250">
+    <Box padding="space.300">
       <Stack space="space.250">
-        {/* Header */}
-        <Box xcss={cardStyle}>
-          <Stack space="space.150">
-            <Inline spread="space-between" alignBlock="center" shouldWrap>
-              <Stack space="space.050">
-                <Heading size="large">Hiring Loop Hub — {state?.projectKey || 'Project'}</Heading>
-                <Text size="small">
-                  Compare candidate evidence coverage, vague-note coaching flags, calibration splits, and human decisions across this project — no direct external API calls (stored in Forge KVS and Jira/Confluence).
-                </Text>
-                {state ? (
-                  <Text size="small">
-                    Scanned latest {state.scannedIssueCount ?? 0} issue(s) (limit {state.scanLimit || 50}
-                    {state.scanMayBeTruncated ? ' — more issues exist in Jira' : ''})
-                    {state.nonCandidateIssueCount > 0
-                      ? ` · ${state.nonCandidateIssueCount} non-hiring project issue(s) hidden`
-                      : ''}
-                  </Text>
-                ) : null}
-              </Stack>
-              <Inline space="space.100" shouldWrap>
-                <Button
-                  appearance="primary"
-                  isDisabled={busy || !state?.permissions?.canCreate}
-                  onClick={() => setShowDemoModal(true)}
-                >
-                  Load Fictional Demo Loop
-                </Button>
-                {state?.nonCandidateIssueCount > 0 ? (
-                  <Button
-                    appearance="subtle"
-                    isDisabled={busy}
-                    onClick={() => {
-                      const next = !includeAllProjectIssues;
-                      setIncludeAllProjectIssues(next);
-                      loadHub(next);
-                    }}
-                  >
-                    {includeAllProjectIssues ? 'Show Hiring Candidates Only' : 'Show All Project Issues'}
-                  </Button>
-                ) : null}
-                {state?.permissions?.canAdminister ? (
-                  <Button
-                    appearance="subtle"
-                    isDisabled={busy}
-                    onClick={() => setShowPrivacyModal(true)}
-                  >
-                    Admin Privacy Cleanup
-                  </Button>
-                ) : null}
-                <Button appearance="default" isDisabled={busy} onClick={() => loadHub()}>
-                  Refresh
-                </Button>
-              </Inline>
-            </Inline>
+        {/* Clean Open Header */}
+        <Inline spread="space-between" alignBlock="center" space="space.200" shouldWrap>
+          <Stack space="space.050">
+            <Heading size="large">Hiring Loop Hub</Heading>
+            <Text size="small" color="color.text.subtle">
+              Structured interview kits and debrief gates across project {state?.projectKey || 'Project'} — human hiring managers make every final call.
+            </Text>
           </Stack>
-        </Box>
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Button
+              appearance="subtle"
+              iconBefore="refresh"
+              isDisabled={busy}
+              onClick={() => loadHub()}
+            >
+              Refresh
+            </Button>
+            <Button
+              appearance={hasActiveLoops ? 'subtle' : 'primary'}
+              isDisabled={busy || !state?.permissions?.canCreate}
+              onClick={() => setShowDemoModal(true)}
+            >
+              Seed Demo Loop
+            </Button>
+          </Inline>
+        </Inline>
 
         {errorMsg ? (
           <SectionMessage appearance="error" title="Could not complete action">
@@ -428,110 +484,127 @@ const ProjectHubApp = () => {
         ) : null}
 
         {kpis ? (
-        <>
-        {/* KPI Summary Cards */}
-        <Inline space="space.150" shouldWrap>
-          <Box xcss={kpiCardStyle}>
-            <Stack space="space.050">
-              <Text size="small">Total Candidates</Text>
-              <Heading size="medium">{kpis.totalCandidates}</Heading>
-            </Stack>
-          </Box>
-          <Box xcss={kpiCardStyle}>
-            <Stack space="space.050">
-              <Text size="small">Interview Kits Ready</Text>
-              <Heading size="medium">{kpis.kitsReady}</Heading>
-            </Stack>
-          </Box>
-          <Box xcss={kpiCardStyle}>
-            <Stack space="space.050">
-              <Text size="small">Calibration Splits</Text>
-              <Inline space="space.075" alignBlock="center">
-                <Heading size="medium">{kpis.calibrationGapCandidates}</Heading>
-                {kpis.calibrationGapCandidates > 0 ? <Lozenge appearance="moved">Debrief</Lozenge> : null}
+          <>
+            {/* Hairline 3-KPI Strip */}
+            <Box xcss={kpiStripStyle}>
+              <Inline space="space.0" alignBlock="center" shouldWrap>
+                <Box xcss={kpiItemFirstStyle}>
+                  <Inline space="space.100" alignBlock="baseline">
+                    <Heading size="xlarge">{kpis.totalCandidates}</Heading>
+                    <Text size="small" color="color.text.subtle">Active Loops</Text>
+                  </Inline>
+                </Box>
+                <Box xcss={kpiItemDividedStyle}>
+                  <Inline space="space.100" alignBlock="baseline">
+                    <Heading size="xlarge">{readyCount}</Heading>
+                    <Text size="small" color="color.text.subtle">Ready for Debrief</Text>
+                  </Inline>
+                </Box>
+                <Box xcss={kpiItemDividedStyle}>
+                  <Inline space="space.100" alignBlock="baseline">
+                    <Heading size="xlarge">{blockedCount}</Heading>
+                    <Text size="small" color="color.text.subtle">Blocked on Evidence</Text>
+                  </Inline>
+                </Box>
               </Inline>
-            </Stack>
-          </Box>
-          <Box xcss={kpiCardStyle}>
-            <Stack space="space.050">
-              <Text size="small">Bias / Evidence Warnings</Text>
-              <Inline space="space.075" alignBlock="center">
-                <Heading size="medium">{kpis.biasOrMissingCandidates}</Heading>
-                {kpis.biasRiskCandidates > 0 ? (
-                  <Lozenge appearance="removed">{kpis.biasRiskCandidates} High Bias</Lozenge>
-                ) : null}
-              </Inline>
-            </Stack>
-          </Box>
-          <Box xcss={kpiCardStyle}>
-            <Stack space="space.050">
-              <Text size="small">Human Reviewed</Text>
-              <Inline space="space.075" alignBlock="center" shouldWrap>
-                <Heading size="medium">{kpis.humanReviewedCount}</Heading>
-                <Lozenge appearance="success">{kpis.proceedApprovedCurrentCount} Proceed</Lozenge>
-                {kpis.staleApprovalCount > 0 ? (
-                  <Lozenge appearance="moved">{kpis.staleApprovalCount} Re-Review</Lozenge>
-                ) : null}
-                {kpis.decisionUnavailableCount > 0 ? (
-                  <Lozenge appearance="removed">{kpis.decisionUnavailableCount} Unavailable</Lozenge>
-                ) : null}
-              </Inline>
-            </Stack>
-          </Box>
-        </Inline>
+            </Box>
 
-        {/* Filter Bar */}
-        <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Text weight="bold" size="small">
-            Filter:
-          </Text>
-          {FILTER_OPTIONS.map((opt) => (
-            <Button
-              key={opt.key}
-              appearance={filter === opt.key ? 'primary' : 'subtle'}
-              spacing="compact"
-              onClick={() => setFilter(opt.key)}
-            >
-              {opt.label}
-            </Button>
-          ))}
-          <Badge appearance="default">{filteredCandidates.length}</Badge>
-        </Inline>
+            {/* Compact All | Blocked | Ready Filter Toggles */}
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Box xcss={filterBarStyle}>
+                <Inline space="space.050" alignBlock="center">
+                  {FILTER_OPTIONS.map((opt) => (
+                    <Button
+                      key={opt.key}
+                      appearance={filter === opt.key ? 'default' : 'subtle'}
+                      isSelected={filter === opt.key}
+                      spacing="compact"
+                      onClick={() => setFilter(opt.key)}
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </Inline>
+              </Box>
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                {state?.nonCandidateIssueCount > 0 ? (
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    isDisabled={busy}
+                    onClick={() => {
+                      const next = !includeAllProjectIssues;
+                      setIncludeAllProjectIssues(next);
+                      loadHub(next);
+                    }}
+                  >
+                    {includeAllProjectIssues ? 'Show Hiring Candidates Only' : 'Show All Project Issues'}
+                  </Button>
+                ) : null}
+                {state?.permissions?.canAdminister ? (
+                  <Button
+                    appearance="subtle"
+                    spacing="compact"
+                    isDisabled={busy}
+                    onClick={() => setShowPrivacyModal(true)}
+                  >
+                    Admin Privacy Cleanup
+                  </Button>
+                ) : null}
+              </Inline>
+            </Inline>
 
-        {/* Candidate Pipeline Table or Empty State */}
-        {candidates.length === 0 ? (
-          <Box xcss={cardStyle}>
-            <EmptyState
-              header="No hiring candidates in this project yet"
-              description="Try the full structured hiring loop in 1 click without CLI scripts or API tokens. Loading the fictional demo creates 1 Confluence Job Description and 3 clearly labeled fictional candidates illustrating missing scores, a 2-point calibration split, and a high-severity bias risk flag."
-              primaryAction={
-                <Button appearance="primary" isDisabled={busy} onClick={() => setShowDemoModal(true)}>
-                  Load Fictional Demo Loop (1 JD + 3 Candidates)
-                </Button>
-              }
-            />
-          </Box>
-        ) : filteredCandidates.length === 0 ? (
-          <SectionMessage appearance="information" title="No candidates match this filter">
-            <Text>Switch back to "All Candidates" to inspect the full pipeline.</Text>
-          </SectionMessage>
-        ) : (
-          <Box xcss={cardStyle}>
-            <Stack space="space.150">
-              <Heading size="small">Candidate Pipeline Comparison</Heading>
+            {/* Crisp Candidate Table or Empty State */}
+            {candidates.length === 0 ? (
+              <Box xcss={emptyCardStyle}>
+                <EmptyState
+                  header="No hiring candidates in this project yet"
+                  description="Try the full structured hiring loop in 1 click without CLI scripts or API tokens. Seeding the fictional demo creates 1 Confluence Job Description and 3 clearly labeled fictional candidates illustrating missing scores, a 2-point calibration split, and a high-severity bias risk flag."
+                  primaryAction={
+                    <Button
+                      appearance="primary"
+                      isDisabled={busy || !state?.permissions?.canCreate}
+                      onClick={() => setShowDemoModal(true)}
+                    >
+                      Seed Demo Loop (1 JD + 3 Candidates)
+                    </Button>
+                  }
+                />
+              </Box>
+            ) : filteredCandidates.length === 0 ? (
+              <SectionMessage appearance="information" title="No candidates match this filter">
+                <Text>Switch back to &quot;All&quot; to inspect every active hiring loop.</Text>
+              </SectionMessage>
+            ) : (
               <DynamicTable head={tableHead} rows={tableRows} />
-            </Stack>
-          </Box>
-        )}
-        </>
+            )}
+          </>
         ) : null}
+
+        {/* Quiet Trust Footer + Scan Coverage Note */}
+        <Box xcss={footerStyle}>
+          <Stack space="space.050">
+            <Text size="small" color="color.text.subtlest">
+              Runs on Atlassian · All kits, feedback, and draft memos stay inside Jira &amp; Confluence · Zero automated hiring decisions.
+            </Text>
+            {state ? (
+              <Text size="small" color="color.text.subtlest">
+                Scanned latest {state.scannedIssueCount ?? 0} issue(s) (limit {state.scanLimit || 50}
+                {state.scanMayBeTruncated ? ' — more issues exist in Jira' : ''})
+                {state.nonCandidateIssueCount > 0
+                  ? ` · ${state.nonCandidateIssueCount} non-hiring project issue(s) hidden`
+                  : ''}
+              </Text>
+            ) : null}
+          </Stack>
+        </Box>
 
         {/* Confirmation Modal for Zero-CLI Demo Seeding */}
         <ModalTransition>
           {showDemoModal ? (
             <Modal onClose={() => (!busy ? setShowDemoModal(false) : null)} width="medium">
               <ModalHeader>
-                <ModalTitle>Load Fictional Demo Hiring Loop</ModalTitle>
+                <ModalTitle>Seed Fictional Demo Hiring Loop</ModalTitle>
               </ModalHeader>
               <ModalBody>
                 <Stack space="space.150">
@@ -568,7 +641,7 @@ const ProjectHubApp = () => {
                   Cancel
                 </Button>
                 <Button appearance="primary" isDisabled={busy} onClick={handleLoadSampleLoop}>
-                  {busy ? 'Creating Demo Loop...' : 'Confirm & Load Demo Loop'}
+                  {busy ? 'Creating Demo Loop...' : 'Confirm & Seed Demo Loop'}
                 </Button>
               </ModalFooter>
             </Modal>
