@@ -1739,7 +1739,7 @@ p {
             <div class="panel-inner">
               <div class="panel-copy">
                 <h3>Panel calibration split.</h3>
-                <p>Surfaces 2/4 vs 4/4 interviewer score splits across distinct accounts in Overview and Feedback before teams extend an offer.</p>
+                <p>Surfaces 2/4 vs 4/4 interviewer score splits across distinct interviewer labels in Overview and Feedback before teams extend an offer (one Jira account can seed multiple interviewer labels in demo mode).</p>
               </div>
               <div class="screen-stage">
                 <button type="button" class="zoom-trigger" data-zoom-img="img-jordan" title="Click to zoom screenshot" aria-label="Zoom screenshot: Jordan Alvarez calibration split alert">
@@ -1781,7 +1781,7 @@ p {
                 <h3>Hiring Loop Hub and guided demo.</h3>
                 <p>Compares up to 50 recent visible issues and seeds three fictional candidates directly inside Jira with zero CLI.</p>
                 <div class="subview-controls" aria-label="Hiring hub screen switcher">
-                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/02-hub-demo-seeder.png" data-alt="Guided Seed Fictional Demo Hiring Loop modal inside Jira Hiring Loop Hub" data-caption="Seed Demo Loop modal creates fictional candidates in Jira or Confluence." aria-pressed="true">Demo modal</button>
+                  <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/02-hub-demo-seeder.png" data-alt="Guided Seed Fictional Demo Hiring Loop modal inside Jira Hiring Loop Hub" data-caption="Seed Demo Loop creates 3 fictional Jira candidate issues (plus an optional Confluence JD page when a writable space is chosen)." aria-pressed="true">Demo modal</button>
                   <button type="button" class="subview-btn" data-target="img-hub" data-src="screens/01-hub-overview.png" data-alt="Hiring Loop Hub project dashboard comparing candidate coverage and flags" data-caption="Hub tracks coverage, splits, bias warnings, and live review state." aria-pressed="false">Pipeline</button>
                 </div>
               </div>
@@ -1790,7 +1790,7 @@ p {
                   <img id="img-hub" src="screens/02-hub-demo-seeder.png" width="1440" height="900" alt="Guided Seed Fictional Demo Hiring Loop modal inside Jira Hiring Loop Hub">
                 </button>
                 <div class="caption-row">
-                  <p class="screen-caption" id="cap-img-hub">Seed Demo Loop modal creates fictional candidates in Jira or Confluence.</p>
+                  <p class="screen-caption" id="cap-img-hub">Seed Demo Loop creates 3 fictional Jira candidate issues (plus an optional Confluence JD page when a writable space is chosen).</p>
                   <span class="zoom-cue" aria-hidden="true">Click to zoom</span>
                 </div>
               </div>
@@ -1948,7 +1948,7 @@ p {
         </div>
         <div class="spec-cell">
           <h3>Optional Rovo &amp; MCP</h3>
-          <p>Build, Analyze, and read-only Get actions; zero automated approval tools. Jira draft comment posting requires explicit confirmation in the Jira panel.</p>
+          <p>Build, Analyze, and read-only Get actions; zero automated approval tools. Jira panel UI enforces explicit confirmation of the reviewed fingerprint; the backend analyze handler posts only when <span class="code-inline">postDraftComment:true</span> receives a matching reviewed fingerprint (omitted by declared <span class="code-inline">manifest.yml</span> Rovo inputs, which return <span class="code-inline">postedCommentId:null</span>; handler tests verify the gate directly).</p>
         </div>
       </div>
     </div>
@@ -2043,7 +2043,7 @@ p {
       <div class="section-head">
         <span class="section-eyebrow">04 &middot; Verification &amp; Scope Parity</span>
         <h2 id="verify-heading">Verified boundaries.</h2>
-        <p>83/83 automated offline tests pass in Node 24 (30 audit scenarios + 34 resolver tests + 13 domain engine tests + 6 Stage 2.5 G3 gate tests), with 0 lint errors or warnings.</p>
+        <p>83/83 automated offline tests pass in Node 24 (30 audit scenarios + 34 resolver tests + 13 domain engine tests + 6 draft publishing and redaction tests), with 0 lint errors or warnings.</p>
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="parity-table-caption" class="table-wrapper">
@@ -2064,23 +2064,23 @@ p {
             </tr>
             <tr>
               <th scope="row">Automated Tests</th>
-              <td data-label="Verified">83/83 offline tests (30 audit + 34 resolver / 32-case concurrency matrix + 13 engine + 6 stage25-g3).</td>
+              <td data-label="Verified">83/83 offline tests (30 audit + 34 resolver / 32-case concurrency matrix + 13 engine + 6 draft publishing and redaction tests).</td>
               <td data-label="Boundary">Concurrency and KVS outage paths verified against offline in-memory mocks.</td>
             </tr>
             <tr>
               <th scope="row">Storage &amp; Privacy</th>
               <td data-label="Verified">Append-only KVS log (<span class="code-inline">FAIL_IF_EXISTS</span>), live quotes, email redaction, cross-audience draft redaction, Project Admin Privacy Cleanup (<span class="code-inline">ERASED_USER</span>).</td>
-              <td data-label="Boundary">Zero Jira entity property writes since v3.2.0; storage outage fails closed (<span class="code-inline">UNAVAILABLE</span> / <span class="code-inline">FAILED_UNAVAILABLE</span>).</td>
+              <td data-label="Boundary">Zero Jira entity property writes since development release v3.2.0; storage outage fails closed (<span class="code-inline">UNAVAILABLE</span> / <span class="code-inline">FAILED_UNAVAILABLE</span>).</td>
             </tr>
             <tr>
               <th scope="row">Scale Limits</th>
               <td data-label="Verified">Hiring Loop Hub and Privacy Cleanup scan latest 50 visible Jira issues; comment pagination caps at 500 comments.</td>
-              <td data-label="Boundary">Comment truncation blocks <span class="code-inline">PROCEED_TO_OFFER</span>; Confluence briefs and panel-confirmed Jira draft comments stay point-in-time snapshots.</td>
+              <td data-label="Boundary">Comment truncation blocks <span class="code-inline">PROCEED_TO_OFFER</span>; Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots.</td>
             </tr>
             <tr>
               <th scope="row">Rovo / MCP</th>
               <td data-label="Verified"><span class="code-inline">build-interview-kit</span> (CREATE), <span class="code-inline">analyze-candidate-feedback</span> (UPDATE), <span class="code-inline">get-interview-kit</span> (GET).</td>
-              <td data-label="Boundary">0 automated approval tools; Jira draft comment posting requires explicit panel confirmation bound to a prior-reviewed fingerprint (Rovo alone never posts unreviewed drafts).</td>
+              <td data-label="Boundary">0 automated approval tools; Jira panel UI enforces explicit confirmation of the reviewed fingerprint, and the backend analyze handler posts only when <span class="code-inline">postDraftComment:true</span> receives a matching reviewed fingerprint (omitted by declared <span class="code-inline">manifest.yml</span> Rovo inputs, which return <span class="code-inline">postedCommentId:null</span>, while handler tests verify the gate directly).</td>
             </tr>
           </tbody>
         </table>
@@ -2168,7 +2168,7 @@ p {
       </div>
     </div>
     <div class="footer-disclosures">
-      <p><strong>Scope:</strong> Hub and Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 (truncation blocks <span class="mono">PROCEED_TO_OFFER</span>); concurrency and outage paths are verified against offline mocks; published Confluence briefs and panel-confirmed Jira draft comments stay point-in-time snapshots; optional Rovo/MCP depends on site plan/credits and never posts unreviewed Jira drafts.</p>
+      <p><strong>Scope:</strong> Hub and Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 (truncation blocks <span class="mono">PROCEED_TO_OFFER</span>); concurrency and outage paths are verified against offline mocks; published Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots; optional Rovo/MCP depends on site plan/credits, exposes 0 approval tools, and omits the reviewed fingerprint in declared <span class="mono">manifest.yml</span> inputs (returning <span class="mono">postedCommentId:null</span>; handler tests verify the gate directly).</p>
       <p><strong>AI &amp; Media Disclosure:</strong> MIT License. Planned, coded, tested, and documented largely with AI agents (Anthropic Claude, Google Gemini, OpenAI Codex); runtime core makes zero external LLM calls. All demo candidates and panels are 100% fictional (<span class="mono">docs/screens/</span> contains 14 live Production 3.1.0 captures at 1440&times;900). The 2:59 edited walkthrough (<span class="mono">demo-v6.mp4</span> + <span class="mono">demo-v6.en.srt</span>) uses offline Kokoro-82M (Apache-2.0) via <span class="mono">kokoro-onnx</span> (MIT).</p>
     </div>
   </div>
