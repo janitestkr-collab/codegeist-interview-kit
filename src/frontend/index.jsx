@@ -87,11 +87,26 @@ const footerStyle = xcss({
 });
 
 const DECISION_OPTIONS = [
-  { label: 'Proceed to Offer (Human Approved)', value: 'PROCEED_TO_OFFER' },
+  { label: 'Proceed to Offer', value: 'PROCEED_TO_OFFER' },
   { label: 'Request Follow-Up Interview', value: 'FOLLOW_UP_INTERVIEW' },
   { label: 'Hold — Gather Missing Evidence', value: 'HOLD_MORE_EVIDENCE' },
   { label: 'Do Not Proceed', value: 'DO_NOT_PROCEED' }
 ];
+
+function formatHumanDecision(decision) {
+  switch (decision) {
+    case 'PROCEED_TO_OFFER':
+      return { label: 'Offer Approved', appearance: 'success' };
+    case 'FOLLOW_UP_INTERVIEW':
+      return { label: 'Follow-Up', appearance: 'inprogress' };
+    case 'HOLD_MORE_EVIDENCE':
+      return { label: 'On Hold', appearance: 'moved' };
+    case 'DO_NOT_PROCEED':
+      return { label: 'Declined', appearance: 'removed' };
+    default:
+      return { label: String(decision || 'Recorded').replace(/_/g, ' '), appearance: 'default' };
+  }
+}
 
 const SCORE_OPTIONS = [
   { label: '1 — Below Bar (Concern / No Evidence)', value: '1' },
@@ -128,12 +143,26 @@ function overviewStatusAppearance(status) {
 }
 
 // Decision status comes only from the server's single decision view (docs/DECISION_MODEL.md §4, §8)
-function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale = false, decisionReadStatus = 'OK') {
+function memoStatusBadge(
+  memo,
+  approval,
+  approvalIsCurrent = false,
+  memoIsStale = false,
+  decisionReadStatus = 'OK',
+  kitOutdated = false
+) {
   if (decisionReadStatus === 'UNAVAILABLE') {
     return { label: 'Decision Status Unavailable', appearance: 'removed' };
   }
+  if (kitOutdated) {
+    return {
+      label: approval ? 'Re-Review Required — Kit Out of Date' : 'Blocked — Kit Out of Date',
+      appearance: 'removed'
+    };
+  }
   if (approval && approvalIsCurrent) {
-    return { label: `Human Decision: ${approval.decision.replace(/_/g, ' ')}`, appearance: 'success' };
+    const dec = formatHumanDecision(approval.decision);
+    return { label: `Human Decision: ${dec.label}`, appearance: dec.appearance };
   }
   if (approval && !approvalIsCurrent) {
     return { label: 'Re-Review Required (Evidence Changed)', appearance: 'moved' };
@@ -142,10 +171,10 @@ function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale 
     return { label: 'Memo Not Drafted', appearance: 'default' };
   }
   if (memoIsStale) {
-    return { label: 'Memo Out of Date — Re-Analyze', appearance: 'moved' };
+    return { label: 'Blocked — Memo Out of Date', appearance: 'moved' };
   }
-  if (memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY') {
-    return { label: 'Comment History Truncated', appearance: 'removed' };
+  if (memo.commentsTruncated || memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY') {
+    return { label: 'Blocked — Comment History Truncated', appearance: 'removed' };
   }
   if (memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION') {
     return { label: 'Draft — Ready for Human Review', appearance: 'success' };
@@ -154,10 +183,11 @@ function memoStatusBadge(memo, approval, approvalIsCurrent = false, memoIsStale 
 }
 
 /**
- * Reconcile Overview metrics strictly from live server ratings and flags.
- * Every number rendered on the Hero card and Competency Evidence Ledger derives from this single calculation.
+ * Reconcile Overview metrics strictly from live server ratings and mandatory blockers.
+ * Shares one readiness rule with the server, Feedback tab, Decision Memo tab, and Hub:
+ * mandatory blockers gate readiness; vague-judgment notes remain advisory coaching only.
  */
-function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval, approvalIsCurrent, decisionReadStatus }) {
+function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, decisionReadStatus }) {
   const rawRows = memo?.evidenceTable || [];
   const totalCompetencies = rawRows.length || kit?.competencies?.length || 0;
 
@@ -166,9 +196,6 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
   const missingCount = memo?.missingScores?.length || 0;
   const calibrationGapCount = memo?.calibrationGaps?.length || 0;
   const unresolvedRefCount = memo?.unresolvedCompetencyReferences?.length || 0;
-  const vagueCompIds = new Set(
-    (memo?.vagueJudgementFlags || []).map((f) => f.competencyId).filter(Boolean)
-  );
 
   const computedRows = rawRows.map((row) => {
     const ratings = (row.scores || [])
@@ -192,16 +219,14 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
           : `Aligned (${rowMin}–${rowMax})`;
     }
 
-    // Overview table statuses strictly Verified / Blocked / Missing
+    // Overview table statuses strictly Verified / Blocked / Missing (aligned to mandatory evidence rules)
     let overviewStatus = 'Missing';
     if (!hasScores || row.status === 'Missing Score') {
       overviewStatus = 'Missing';
     } else if (
       row.status === 'Calibration Gap' ||
       row.status === 'Score Without Evidence' ||
-      row.status === 'Needs Evidence' ||
-      (row.vagueNotesCount || 0) > 0 ||
-      vagueCompIds.has(row.competencyId)
+      row.status === 'Needs Evidence'
     ) {
       overviewStatus = 'Blocked';
     } else {
@@ -235,20 +260,8 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
   const multiRatingSpreads = computedRows
     .filter((r) => r.rowSpread !== null)
     .map((r) => r.rowSpread);
-  const maxSpread =
-    multiRatingSpreads.length > 0
-      ? Math.max(...multiRatingSpreads)
-      : scoredRowAvgs.length > 0
-        ? 0
-        : null;
-
-  const totalFlags =
-    vagueCount +
-    biasCount +
-    missingCount +
-    calibrationGapCount +
-    unresolvedRefCount +
-    scoreWithoutEvidenceCount;
+  // Singleton ratings have no cross-interviewer comparison -> display em dash
+  const maxSpread = multiRatingSpreads.length > 0 ? Math.max(...multiRatingSpreads) : null;
 
   const blockingReasons = [];
   if (decisionReadStatus === 'UNAVAILABLE') {
@@ -266,9 +279,6 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
   if (missingCount > 0) {
     blockingReasons.push(pluralize(missingCount, 'missing score'));
   }
-  if (vagueCount > 0) {
-    blockingReasons.push(pluralize(vagueCount, 'vague judgment'));
-  }
   if (biasCount > 0) {
     blockingReasons.push(pluralize(biasCount, 'bias flag'));
   }
@@ -281,9 +291,6 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
   if (unresolvedRefCount > 0) {
     blockingReasons.push(pluralize(unresolvedRefCount, 'unresolved reference'));
   }
-  if (approval && !approvalIsCurrent) {
-    blockingReasons.push('Prior decision requires re-review');
-  }
   if (
     memo &&
     memo.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION' &&
@@ -292,7 +299,20 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
     blockingReasons.push('Additional observable evidence required');
   }
 
-  const isBlocked = Boolean(memo) && (blockingReasons.length > 0 || memo.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION');
+  const mandatoryBlockerCount =
+    biasCount +
+    missingCount +
+    calibrationGapCount +
+    unresolvedRefCount +
+    scoreWithoutEvidenceCount +
+    (kitOutdated ? 1 : 0) +
+    (memoIsStale ? 1 : 0) +
+    (memo?.commentsTruncated ? 1 : 0) +
+    (decisionReadStatus === 'UNAVAILABLE' ? 1 : 0);
+
+  const isBlocked =
+    Boolean(memo) &&
+    (blockingReasons.length > 0 || memo.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION');
 
   const formatSpread = (val) => {
     if (val === null) return '—';
@@ -307,8 +327,8 @@ function computeOverviewMetrics({ kit, memo, memoIsStale, kitOutdated, approval,
     avgScoreDisplay: overallAvg !== null ? `${overallAvg.toFixed(1)} / 4.0` : '—',
     maxSpread,
     maxSpreadDisplay: formatSpread(maxSpread),
-    totalFlags,
-    flagsDisplay: memo ? String(totalFlags) : '—',
+    mandatoryBlockerCount,
+    blockersDisplay: memo ? String(mandatoryBlockerCount) : '—',
     vagueCount,
     biasCount,
     missingCount,
@@ -329,8 +349,10 @@ const App = () => {
   const [busy, setBusy] = useState(false);
   const [selectedTab, setSelectedTab] = useState(0);
   const [notice, setNotice] = useState(null);
+  const [actionWarnings, setActionWarnings] = useState([]);
   const [errorMsg, setErrorMsg] = useState(null);
   const [rovoAvailable, setRovoAvailable] = useState(false);
+  const [showDraftCommentPreview, setShowDraftCommentPreview] = useState(false);
 
   // Kit builder & Confluence publishing inputs
   const [selectedPageOption, setSelectedPageOption] = useState(null);
@@ -345,8 +367,8 @@ const App = () => {
   const [fbScoreOption, setFbScoreOption] = useState(SCORE_OPTIONS[2]);
   const [fbEvidence, setFbEvidence] = useState('');
 
-  // Human approval & governance inputs (approver identity is verified server-side, never user-editable)
-  const [decisionOption, setDecisionOption] = useState(DECISION_OPTIONS[0]);
+  // Human approval & governance inputs (approver identity is verified server-side; decision starts blank)
+  const [decisionOption, setDecisionOption] = useState(null);
   const [rationale, setRationale] = useState('');
   const [acknowledgeFlags, setAcknowledgeFlags] = useState(false);
   const [postAuditComment, setPostAuditComment] = useState(false);
@@ -385,16 +407,19 @@ const App = () => {
       .catch(() => setRovoAvailable(false));
   }, []);
 
-  // Reset governance acknowledgement and idempotency key whenever the underlying memo evidence changes
+  // Reset governance acknowledgement, draft preview, decision selection, and idempotency key when evidence changes
   const currentMemoFingerprint = state?.memo?.evidenceFingerprint || '';
   useEffect(() => {
     setAcknowledgeFlags(false);
+    setDecisionOption(null);
+    setShowDraftCommentPreview(false);
     setPendingIdempotencyKey(makeClientIdempotencyKey());
   }, [currentMemoFingerprint]);
 
   const handleBuildKit = async () => {
     setBusy(true);
     setNotice(null);
+    setActionWarnings([]);
     setErrorMsg(null);
     try {
       const pageId = manualPageId.trim() || selectedPageOption?.value || '';
@@ -406,6 +431,9 @@ const App = () => {
         setErrorMsg(res?.error || 'Failed to build interview kit.');
       } else {
         setNotice(`Interview kit stored on ${res.issueKey} (${res.kit.competencies.length} competencies, 1-4 rubric, Do-Not-Ask guardrails).`);
+        if (res.sourceFallbackWarning) {
+          setActionWarnings([res.sourceFallbackWarning]);
+        }
         await loadState();
       }
     } catch (err) {
@@ -418,14 +446,19 @@ const App = () => {
   const handleAnalyzeFeedback = async (postDraftComment = false) => {
     setBusy(true);
     setNotice(null);
+    setActionWarnings([]);
     setErrorMsg(null);
     try {
       const res = await invoke('analyzeFeedback', { postDraftComment });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Failed to analyze feedback.');
       } else {
-        const extra = res.postedCommentId ? ` Draft comment posted (#${res.postedCommentId}).` : '';
+        const extra = res.postedCommentId ? ` Draft debrief comment posted (#${res.postedCommentId}).` : '';
         setNotice(`Draft decision memo updated for human review.${extra}`);
+        const warnings = [];
+        if (res.kitOutdatedWarning) warnings.push(res.kitOutdatedWarning);
+        if (res.commentError) warnings.push(res.commentError);
+        if (warnings.length > 0) setActionWarnings(warnings);
         await loadState();
       }
     } catch (err) {
@@ -436,15 +469,24 @@ const App = () => {
   };
 
   const handlePostDraftComment = async () => {
+    const curMemo = state?.memo;
+    if (!curMemo?.evidenceFingerprint) {
+      setErrorMsg('Analyze feedback first before posting a draft debrief comment.');
+      return;
+    }
     setBusy(true);
     setNotice(null);
+    setActionWarnings([]);
     setErrorMsg(null);
     try {
-      const res = await invoke('postDraftMemoComment');
+      const res = await invoke('postDraftMemoComment', {
+        expectedMemoFingerprint: curMemo.evidenceFingerprint
+      });
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Could not post draft memo comment.');
       } else {
-        setNotice(`Posted clearly marked DRAFT decision memo as Jira comment #${res.commentId}.`);
+        setShowDraftCommentPreview(false);
+        setNotice(`Posted minimized DRAFT debrief summary as Jira comment #${res.commentId}.`);
         await loadState();
       }
     } catch (err) {
@@ -490,6 +532,10 @@ const App = () => {
       setErrorMsg('Choose a human decision and write at least 10 characters of evidence-based rationale.');
       return;
     }
+    if (state?.kitOutdated) {
+      setErrorMsg('The job description changed after this interview kit was built. Refresh the interview kit and re-analyze feedback before recording a human decision.');
+      return;
+    }
     const curMemo = state?.memo;
     if (!curMemo || state?.memoIsStale) {
       setErrorMsg('Evidence has changed or no memo exists. Click "Analyze Feedback & Draft Memo" before recording a decision.');
@@ -522,6 +568,7 @@ const App = () => {
       if (!res?.ok) {
         setErrorMsg(res?.error || 'Failed to record human approval.');
       } else {
+        setDecisionOption(null);
         setRationale('');
         setAcknowledgeFlags(false);
         setPendingIdempotencyKey(makeClientIdempotencyKey());
@@ -572,6 +619,7 @@ const App = () => {
   const handleCreateSubtasks = async () => {
     setBusy(true);
     setNotice(null);
+    setActionWarnings([]);
     setErrorMsg(null);
     try {
       const res = await invoke('createInterviewerSubtasks');
@@ -580,9 +628,12 @@ const App = () => {
       } else {
         setNotice(
           res.createdCount > 0
-            ? `Assigned ${res.createdCount} interviewer task(s) (${res.skippedCount} already existed).`
-            : `All ${res.skippedCount} interviewer task(s) are already assigned — no duplicates created.`
+            ? `Created ${res.createdCount} interviewer task(s) (${res.skippedCount} already existed; Jira Assignee left for your team).`
+            : `All ${res.skippedCount} interviewer task(s) already exist — no duplicates created.`
         );
+        if (Array.isArray(res.linkWarnings) && res.linkWarnings.length > 0) {
+          setActionWarnings(res.linkWarnings);
+        }
         await loadState();
       }
     } catch (err) {
@@ -722,22 +773,31 @@ const App = () => {
   const legacyUnverifiedApproval = state?.legacyUnverifiedApproval || null;
   const subtasks = state?.subtasks || [];
   const publishedPages = state?.publishedPages || {};
-  const badge = memoStatusBadge(memo, approval, approvalIsCurrent, memoIsStale, state?.decisionReadStatus);
+  const badge = memoStatusBadge(
+    memo,
+    approval,
+    approvalIsCurrent,
+    memoIsStale,
+    state?.decisionReadStatus,
+    kitOutdated
+  );
 
   const overview = computeOverviewMetrics({
     kit,
     memo,
     memoIsStale,
     kitOutdated,
-    approval,
-    approvalIsCurrent,
     decisionReadStatus: state?.decisionReadStatus || 'OK'
   });
 
-  const isPublishGated =
+  const isDraftCommentGated =
     !kit ||
     !memo ||
     overview.isBlocked ||
+    kitOutdated ||
+    memoIsStale ||
+    Boolean(memo?.commentsTruncated) ||
+    memo?.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION' ||
     state?.decisionReadStatus === 'UNAVAILABLE' ||
     !permissions.canComment;
 
@@ -883,35 +943,47 @@ const App = () => {
     ]
   }));
 
-  // Hero status lozenge and copy
+  // Hero status lozenge and copy (evidence readiness strictly aligned with server; current/stale decision shown clearly)
   let heroLozenge = { appearance: 'default', label: 'KIT NOT BUILT' };
+  let heroDecisionLozenge = null;
   let heroHeadline = 'No interview kit configured yet';
   let heroSubline = 'Build a structured interview kit from a Confluence job description or this Jira issue to begin.';
 
+  if (approval && approvalIsCurrent) {
+    const dec = formatHumanDecision(approval.decision);
+    heroDecisionLozenge = { appearance: dec.appearance, label: dec.label.toUpperCase() };
+  } else if (approval && !approvalIsCurrent) {
+    const dec = formatHumanDecision(approval.decision);
+    heroDecisionLozenge = { appearance: 'moved', label: `RE-REVIEW (PRIOR: ${dec.label.toUpperCase()})` };
+  }
+
   if (kit && !memo) {
     heroLozenge =
-      state?.decisionReadStatus === 'UNAVAILABLE'
+      state?.decisionReadStatus === 'UNAVAILABLE' || kitOutdated
         ? { appearance: 'removed', label: 'BLOCKED ON EVIDENCE' }
         : { appearance: 'default', label: 'AWAITING FEEDBACK ANALYSIS' };
     heroHeadline = `0 / ${overview.totalCompetencies} competencies verified`;
     heroSubline =
       state?.decisionReadStatus === 'UNAVAILABLE'
         ? 'Decision storage temporarily unavailable · Reload before recording a decision.'
-        : `Found ${pluralize(state?.commentCount || 0, 'Jira comment')} · Analyze feedback to verify observable evidence before debrief.`;
+        : kitOutdated
+          ? 'Job description updated — refresh interview kit and analyze feedback.'
+          : `Found ${pluralize(state?.commentCount || 0, 'Jira comment')} · Analyze feedback to verify observable evidence before debrief.`;
   } else if (kit && memo) {
     heroHeadline = `${overview.verifiedCount} / ${overview.totalCompetencies} competencies verified`;
+    const advisoryPart =
+      overview.vagueCount > 0
+        ? ` · ${pluralize(overview.vagueCount, 'advisory vague judgment')}`
+        : ' · 0 advisory notes';
     if (overview.isBlocked) {
       heroLozenge = { appearance: 'removed', label: 'BLOCKED ON EVIDENCE' };
-      heroSubline = `${overview.blockingReasons.join(' · ')} · Publish gated until resolved.`;
+      heroSubline = `${overview.blockingReasons.join(' · ')}${advisoryPart} · Jira draft comment gated until resolved.`;
     } else if (approval && approvalIsCurrent) {
-      heroLozenge = {
-        appearance: approval.decision === 'DO_NOT_PROCEED' ? 'removed' : 'success',
-        label: `HUMAN DECISION: ${approval.decision.replace(/_/g, ' ')}`
-      };
-      heroSubline = `${pluralize(memo.interviewerCount, 'interviewer')} submitted observable evidence · ${pluralize(overview.vagueCount, 'vague judgment')} · ${pluralize(overview.biasCount, 'bias flag')} · Recorded by ${approval.reviewerName}.`;
+      heroLozenge = { appearance: 'success', label: 'EVIDENCE READY' };
+      heroSubline = `${pluralize(memo.interviewerCount, 'interviewer')} submitted observable evidence${advisoryPart} · Recorded by ${approval.reviewerName}.`;
     } else {
       heroLozenge = { appearance: 'success', label: 'READY FOR HUMAN DEBRIEF' };
-      heroSubline = `${pluralize(memo.interviewerCount, 'interviewer')} submitted observable evidence · ${pluralize(overview.vagueCount, 'vague judgment')} · ${pluralize(overview.biasCount, 'bias flag')} · Human decision required.`;
+      heroSubline = `${pluralize(memo.interviewerCount, 'interviewer')} submitted observable evidence${advisoryPart} · Human decision required.`;
     }
   }
 
@@ -931,13 +1003,54 @@ const App = () => {
             </Box>
             <Button
               appearance="primary"
-              isDisabled={busy || isPublishGated}
-              onClick={handlePostDraftComment}
+              isDisabled={busy || isDraftCommentGated}
+              onClick={() => setShowDraftCommentPreview(true)}
             >
-              Publish Draft Memo
+              Post Jira Draft Comment
             </Button>
           </Inline>
         </Inline>
+
+        {showDraftCommentPreview && memo && !isDraftCommentGated ? (
+          <Box xcss={cardStyle}>
+            <Stack space="space.150">
+              <Inline spread="space-between" alignBlock="center" shouldWrap>
+                <Heading size="xsmall">Confirm Static Jira Draft Comment (Minimized Summary)</Heading>
+                <Lozenge appearance="default">Evidence {String(memo.evidenceFingerprint || '').slice(0, 12)}</Lozenge>
+              </Inline>
+              <SectionMessage appearance="information" title="Persistence & Privacy Disclosure">
+                <Text>
+                  Posts a static Jira comment visible to all viewers of {issue?.key}. Later comment restrictions or deletions will not retroactively edit posted comments. Candidate name, personal interviewer names, raw excerpts, and bias quotes are omitted.
+                </Text>
+              </SectionMessage>
+              <Box xcss={subtleBoxStyle}>
+                <Stack space="space.050">
+                  {String(memo.markdownDraft || '').split('\n').map((line, idx) => (
+                    <Text key={idx} size="small" color="color.text.subtle">
+                      {line || ' '}
+                    </Text>
+                  ))}
+                </Stack>
+              </Box>
+              <Inline space="space.100" shouldWrap>
+                <Button
+                  appearance="primary"
+                  isDisabled={busy || isDraftCommentGated}
+                  onClick={handlePostDraftComment}
+                >
+                  {busy ? 'Posting...' : 'Confirm & Post Jira Comment'}
+                </Button>
+                <Button
+                  appearance="subtle"
+                  isDisabled={busy}
+                  onClick={() => setShowDraftCommentPreview(false)}
+                >
+                  Cancel
+                </Button>
+              </Inline>
+            </Stack>
+          </Box>
+        ) : null}
 
         {errorMsg ? (
           <SectionMessage appearance="error" title="Action could not be completed">
@@ -948,6 +1061,30 @@ const App = () => {
         {notice ? (
           <SectionMessage appearance="success" title="Updated">
             <Text>{notice}</Text>
+          </SectionMessage>
+        ) : null}
+
+        {state?.autoInitFallbackWarning ? (
+          <SectionMessage appearance="warning" title="Temporary Jira Description Fallback Active">
+            <Text>{state.autoInitFallbackWarning}</Text>
+          </SectionMessage>
+        ) : null}
+
+        {kitOutdated ? (
+          <SectionMessage appearance="warning" title="Job Description Updated — Refresh Interview Kit Required">
+            <Text>
+              The source job description changed after this interview kit was built. Refresh the interview kit and re-analyze feedback before posting a draft comment or recording a human decision.
+            </Text>
+          </SectionMessage>
+        ) : null}
+
+        {actionWarnings.length > 0 ? (
+          <SectionMessage appearance="warning" title="Action Warnings">
+            <List type="unordered">
+              {actionWarnings.map((w, idx) => (
+                <ListItem key={idx}>{w}</ListItem>
+              ))}
+            </List>
           </SectionMessage>
         ) : null}
 
@@ -966,8 +1103,11 @@ const App = () => {
                 <Box xcss={heroCardStyle}>
                   <Inline spread="space-between" alignBlock="center" space="space.250" shouldWrap>
                     <Stack space="space.100">
-                      <Inline>
+                      <Inline space="space.100" alignBlock="center" shouldWrap>
                         <Lozenge appearance={heroLozenge.appearance}>{heroLozenge.label}</Lozenge>
+                        {heroDecisionLozenge ? (
+                          <Lozenge appearance={heroDecisionLozenge.appearance}>{heroDecisionLozenge.label}</Lozenge>
+                        ) : null}
                       </Inline>
                       <Heading size="large">{heroHeadline}</Heading>
                       <Text size="small" color="color.text.subtle">
@@ -1017,8 +1157,8 @@ const App = () => {
                       </Box>
                       <Box xcss={kpiCellDividedStyle}>
                         <Stack space="space.025" alignInline="center">
-                          <Heading size="large">{overview.flagsDisplay}</Heading>
-                          <Text size="small" color="color.text.subtle">Flags</Text>
+                          <Heading size="large">{overview.blockersDisplay}</Heading>
+                          <Text size="small" color="color.text.subtle">Blockers</Text>
                         </Stack>
                       </Box>
                     </Inline>
@@ -1163,7 +1303,7 @@ const App = () => {
                           </Button>
                           {publishedPages?.kitPage ? (
                             <Button
-                              appearance="link"
+                              appearance="subtle"
                               onClick={() => openConfluencePath(publishedPages.kitPage.webUrlPath)}
                             >
                               Open Confluence Kit (v{publishedPages.kitPage.versionNumber})
@@ -1214,7 +1354,7 @@ const App = () => {
                                   content: (
                                     <Inline space="space.075" alignBlock="center" shouldWrap>
                                       <Button
-                                        appearance="link"
+                                        appearance="subtle"
                                         spacing="none"
                                         onClick={() => openJiraIssue(st.issueKey)}
                                       >
@@ -1233,7 +1373,7 @@ const App = () => {
                           />
                         ) : (
                           <HelperMessage>
-                            1-click assignment creates 1 Jira sub-task per competency (or linked Task if sub-tasks are disabled in this project) with STAR questions and rubric pre-filled.
+                            1-click task creation creates 1 Jira sub-task per competency (or linked Task if sub-tasks are disabled in this project; Jira Assignee left for your team) with STAR questions and rubric pre-filled.
                           </HelperMessage>
                         )}
                       </Stack>
@@ -1362,14 +1502,25 @@ const App = () => {
                 ) : (
                   <Stack space="space.200">
                     <SectionMessage
-                      appearance={memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION' ? 'success' : 'warning'}
+                      appearance={overview.isBlocked ? 'warning' : 'success'}
                       title={
-                        memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION'
-                          ? 'Evidence Complete — Ready for Human Review'
-                          : 'Evidence Gaps Detected Before Human Decision'
+                        overview.isBlocked
+                          ? 'Mandatory Readiness Blockers Detected Before Human Decision'
+                          : 'Evidence Complete — Ready for Human Review'
                       }
                     >
-                      <Text>{memo.summaryBanner}</Text>
+                      <Stack space="space.050">
+                        <Text>{memo.summaryBanner}</Text>
+                        {overview.isBlocked ? (
+                          <Text size="small" color="color.text.subtle">
+                            Blockers: {overview.blockingReasons.join(' · ')}.
+                          </Text>
+                        ) : overview.vagueCount > 0 ? (
+                          <Text size="small" color="color.text.subtle">
+                            Advisory coaching: {pluralize(overview.vagueCount, 'vague judgment')} noted below (does not block human debrief readiness).
+                          </Text>
+                        ) : null}
+                      </Stack>
                     </SectionMessage>
 
                     {/* Protected-Characteristic Bias Flags */}
@@ -1539,11 +1690,19 @@ const App = () => {
                 {/* Latest Human Decision + Preserved Unverified Legacy Reference — ALWAYS visible even before drafting a new memo */}
                 {approval ? (
                   <SectionMessage
-                    appearance={approvalIsCurrent ? 'success' : 'warning'}
+                    appearance={
+                      !approvalIsCurrent
+                        ? 'warning'
+                        : approval.decision === 'PROCEED_TO_OFFER'
+                          ? 'success'
+                          : approval.decision === 'DO_NOT_PROCEED'
+                            ? 'error'
+                            : 'information'
+                    }
                     title={
                       approvalIsCurrent
-                        ? `Latest Human Decision (Current Evidence): ${approval.decision.replace(/_/g, ' ')}`
-                        : `Re-Review Required — Latest Prior Decision (${approval.decision.replace(/_/g, ' ')}) Was Recorded On Older Evidence`
+                        ? `Latest Human Decision (Current Evidence): ${formatHumanDecision(approval.decision).label}`
+                        : `Re-Review Required — Latest Prior Decision (${formatHumanDecision(approval.decision).label}) Was Recorded On Older Evidence`
                     }
                   >
                     <Stack space="space.050">
@@ -1661,10 +1820,10 @@ const App = () => {
                         <Inline space="space.100" shouldWrap>
                           <Button
                             appearance="default"
-                            isDisabled={busy || !permissions.canComment}
-                            onClick={handlePostDraftComment}
+                            isDisabled={busy || isDraftCommentGated}
+                            onClick={() => setShowDraftCommentPreview(true)}
                           >
-                            Post Draft Memo as Jira Comment
+                            Post Jira Draft Comment
                           </Button>
                           <Button
                             appearance="default"
@@ -1675,11 +1834,13 @@ const App = () => {
                               ? 'Update Decision Brief in Confluence'
                               : approval && approvalIsCurrent
                                 ? 'Publish Approved Brief to Confluence'
-                                : 'Publish Draft Brief to Confluence'}
+                                : approval && !approvalIsCurrent
+                                  ? 'Publish Re-Review Brief to Confluence'
+                                  : 'Publish Draft Brief to Confluence'}
                           </Button>
                           {publishedPages?.decisionPage ? (
                             <Button
-                              appearance="link"
+                              appearance="subtle"
                               onClick={() => openConfluencePath(publishedPages.decisionPage.webUrlPath)}
                             >
                               Open Confluence Brief (v{publishedPages.decisionPage.versionNumber})
@@ -1687,7 +1848,7 @@ const App = () => {
                           ) : null}
                         </Inline>
                         <HelperMessage>
-                          Posting a Draft Memo creates a static Jira comment visible to all issue viewers; later comment restrictions or deletions will not retroactively edit already-posted comments.
+                          Jira Draft Comment (gated until mandatory blockers clear) previews and posts a minimized static summary visible to all issue viewers. Confluence Decision Brief publishes a Draft, Re-Review, or Approved snapshot into the selected restricted Confluence space (omitting raw accountIds, interviewer names, and protected-characteristic quotes).
                         </HelperMessage>
                         {publishedPages?.decisionPage ? (
                           <Text size="small" color="color.text.subtle">
@@ -1731,6 +1892,7 @@ const App = () => {
                               inputId="human-decision"
                               options={DECISION_OPTIONS}
                               value={decisionOption}
+                              placeholder="Select a human decision..."
                               onChange={(opt) => {
                                 setDecisionOption(opt);
                                 setAcknowledgeFlags(false);
@@ -1800,9 +1962,12 @@ const App = () => {
                               busy ||
                               !permissions.canApproveHiring ||
                               state?.decisionReadStatus === 'UNAVAILABLE' ||
+                              kitOutdated ||
                               memoIsStale ||
                               memo?.commentsTruncated ||
                               Boolean(approval && approvalIsCurrent) ||
+                              !decisionOption?.value ||
+                              rationale.trim().length < 10 ||
                               (requiresGovernanceAck && !acknowledgeFlags)
                             }
                             onClick={handleRecordApproval}

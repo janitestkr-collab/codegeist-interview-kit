@@ -624,6 +624,7 @@ export function analyzeInterviewerFeedback({
   } else if (
     feedbackComments.length === 0 ||
     missingScores.length > 0 ||
+    calibrationGaps.length > 0 ||
     unresolvedCompetencyReferences.length > 0 ||
     biasRiskFlags.length > 0 ||
     totalObservableEvidence === 0 ||
@@ -634,8 +635,9 @@ export function analyzeInterviewerFeedback({
 
   const summaryBanner = `${scoredCompetencyCount} of ${competencies.length} competencies scored across ${interviewers.size} interviewer(s); ` +
     `${totalObservableEvidence} observable evidence item(s); ` +
-    `${vagueJudgementFlags.length} vague judgement flag(s); ` +
+    `${vagueJudgementFlags.length} advisory vague judgment flag(s); ` +
     `${missingScores.length} missing score(s)` +
+    (calibrationGaps.length > 0 ? `; ${calibrationGaps.length} calibration split(s)` : '') +
     (biasRiskFlags.length > 0 ? `; ${biasRiskFlags.length} bias-risk flag(s)` : '') +
     (commentsTruncated ? '; COMMENT HISTORY TRUNCATED' : '') + '.';
 
@@ -681,48 +683,54 @@ export function analyzeInterviewerFeedback({
 }
 
 /**
- * Render the draft decision memo as crisp, human-readable text suitable for Jira comments
- * and Rovo Agent responses. Always enforces the human-approval guardrail.
+ * Render a privacy-minimized draft decision memo summary suitable for static issue-wide
+ * Jira comments and Rovo Agent responses. Omits candidate/interviewer personal names,
+ * raw comment excerpts, and verbatim protected-characteristic quotes while preserving
+ * the human-approval guardrail and machine-readable marker.
  */
 export function formatMemoAsMarkdown(memo) {
+  const readinessLabel =
+    memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION'
+      ? 'Ready for Human Decision'
+      : memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY'
+        ? 'Incomplete Comment History (Truncated)'
+        : 'Needs More Evidence Before Final Decision';
+
   const lines = [
     MEMO_COMMENT_MARKER,
-    `Candidate: ${memo.candidateName} (${memo.issueKey || 'Jira Issue'})`,
+    `Issue: ${memo.issueKey || 'Jira Issue'}`,
     `Role: ${memo.roleTitle}`,
     `Memo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)`,
-    `Evidence Readiness: ${memo.evidenceReadiness === 'READY_FOR_HUMAN_DECISION' ? 'Ready for Human Decision' : 'Needs More Evidence Before Final Decision'}`,
+    `Evidence Readiness: ${readinessLabel}`,
+    `Evidence Version: ${String(memo.evidenceFingerprint || '').slice(0, 16) || 'uncomputed'}`,
     `Summary: ${memo.summaryBanner}`,
     '',
-    '1. Competency Evidence Summary:'
+    '1. Competency Evidence Summary (Minimized — Names & Quotes Omitted):'
   ];
 
   for (const row of memo.evidenceTable) {
     const scoreText = row.scores.length > 0
-      ? `avg ${row.averageScore}/4 (${row.scores.map((s) => `${s.interviewer}: ${s.score}/4`).join('; ')})`
+      ? `avg ${row.averageScore}/4 across ${row.scores.length} panelist(s)`
       : 'MISSING SCORE';
-    lines.push(`- ${row.competencyName} [${row.status}] — ${scoreText}`);
-    if (row.observableEvidence.length > 0) {
-      for (const ev of row.observableEvidence.slice(0, 2)) {
-        lines.push(`  • Evidence (${ev.interviewer}): "${ev.quote}"`);
-      }
-    } else {
-      lines.push('  • Evidence: None recorded yet.');
-    }
+    const evidenceCount = row.observableEvidence?.length || 0;
+    lines.push(
+      `- ${row.competencyName} [${row.status}] — ${scoreText} · ${evidenceCount} observable evidence item(s)`
+    );
   }
 
-  lines.push('', '2. Flagged Vague Judgements (No Observable Evidence):');
+  lines.push('', '2. Advisory Vague Judgments (Coaching Summary Only):');
   if (memo.vagueJudgementFlags.length === 0) {
     lines.push('- None detected.');
   } else {
-    for (const f of memo.vagueJudgementFlags) {
-      lines.push(`- [${f.severity}] ${f.interviewer} (${f.competencyName}): "${f.excerpt}" -> Coaching: ${f.coachingPrompt}`);
-    }
+    lines.push(
+      `- ${memo.vagueJudgementFlags.length} advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).`
+    );
   }
 
   if (memo.biasRiskFlags.length > 0) {
-    lines.push('', '3. Protected-Characteristic / Bias Risk Flags (ACTION REQUIRED):');
+    lines.push('', '3. Protected-Characteristic / Bias Risk Flags (Summary Only — ACTION REQUIRED):');
     for (const b of memo.biasRiskFlags) {
-      lines.push(`- [HIGH] ${b.interviewer} (${b.category}): "${b.excerpt}" -> ${b.guidance}`);
+      lines.push(`- [HIGH] ${b.category} — inspect and remediate directly in the Interview Loop Kit panel (verbatim quote redacted).`);
     }
   }
 
@@ -748,10 +756,103 @@ export function formatMemoAsMarkdown(memo) {
   lines.push(
     '',
     '---',
-    'HUMAN DECISION REQUIRED: Open the "Interview Loop Kit" panel on this Jira issue to review evidence gaps and record an explicit human hiring decision.'
+    'HUMAN DECISION REQUIRED: Open the "Interview Loop Kit" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision.'
   );
 
   return lines.join('\n');
+}
+
+/**
+ * Evaluate the single shared publication gate for posting a Draft Decision Memo as a
+ * static Jira issue comment. Enforces non-outdated kit, fresh analyzed memo, matching
+ * reviewed fingerprint (when required), and READY_FOR_HUMAN_DECISION (zero mandatory blockers).
+ * Advisory vague-judgment coaching notes do NOT block publication once mandatory evidence is complete.
+ */
+export function evaluateDraftCommentPublishGate({
+  kit = null,
+  memo = null,
+  memoMeta = null,
+  kitOutdated = false,
+  decisionReadStatus = 'OK',
+  expectedMemoFingerprint = '',
+  requireExpectedFingerprint = true
+} = {}) {
+  if (!kit) {
+    return {
+      allowed: false,
+      missingKit: true,
+      reason: 'Build an interview kit first before posting a draft debrief comment.'
+    };
+  }
+  if (decisionReadStatus === 'UNAVAILABLE') {
+    return {
+      allowed: false,
+      decisionStatusUnavailable: true,
+      reason: 'Cannot post a draft debrief comment while decision storage is temporarily unavailable.'
+    };
+  }
+  if (kitOutdated) {
+    return {
+      allowed: false,
+      kitOutdated: true,
+      reason: 'Cannot post a draft debrief comment while the interview kit is out of date with the job description. Refresh the interview kit and re-analyze feedback first.'
+    };
+  }
+  if (!memoMeta?.evidenceFingerprint || !isCompleteMemo(memo)) {
+    return {
+      allowed: false,
+      missingOrIncompleteMemo: true,
+      reason: 'Analyze feedback first before posting a draft debrief comment.'
+    };
+  }
+  if (memoMeta.evidenceFingerprint !== memo.evidenceFingerprint) {
+    return {
+      allowed: false,
+      staleMemo: true,
+      reason: 'Candidate comments or kit changed since the memo was last analyzed. Re-analyze feedback before posting a draft debrief comment.'
+    };
+  }
+  const expectedFp = String(expectedMemoFingerprint || '').trim();
+  if (requireExpectedFingerprint) {
+    if (!expectedFp) {
+      return {
+        allowed: false,
+        missingMemoFingerprint: true,
+        reason: 'Missing expectedMemoFingerprint: reload and review the current Draft Decision Memo before posting.'
+      };
+    }
+    if (expectedFp !== memo.evidenceFingerprint) {
+      return {
+        allowed: false,
+        staleMemo: true,
+        reason: 'The memo version you reviewed is out of date. Reload and review the latest Draft Decision Memo before posting.'
+      };
+    }
+  }
+  if (memo.commentsTruncated || memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY') {
+    return {
+      allowed: false,
+      evidenceBlocked: true,
+      truncatedEvidence: true,
+      reason: 'Cannot post a draft debrief comment while Jira comment history is truncated.'
+    };
+  }
+  if (memo.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION') {
+    const parts = [];
+    if ((memo.missingScores?.length || 0) > 0) parts.push(`${memo.missingScores.length} missing score(s)`);
+    if ((memo.calibrationGaps?.length || 0) > 0) parts.push(`${memo.calibrationGaps.length} calibration split(s)`);
+    if ((memo.biasRiskFlags?.length || 0) > 0) parts.push(`${memo.biasRiskFlags.length} high-severity bias risk flag(s)`);
+    if ((memo.unresolvedCompetencyReferences?.length || 0) > 0) parts.push(`${memo.unresolvedCompetencyReferences.length} unresolved competency reference(s)`);
+    const missingEv = (memo.evidenceTable || []).filter((r) => r.status === 'Score Without Evidence').length;
+    if (missingEv > 0) parts.push(`${missingEv} score(s) without observable evidence`);
+    const detail = parts.length > 0 ? parts.join(', ') : 'incomplete observable evidence';
+    return {
+      allowed: false,
+      evidenceBlocked: true,
+      reason: `Cannot post draft debrief comment while mandatory evidence blockers remain (${detail}). Resolve blockers and re-analyze first.`
+    };
+  }
+  return { allowed: true, reason: null };
 }
 
 /**

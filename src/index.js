@@ -10,6 +10,7 @@ import {
   analyzeInterviewerFeedback,
   computeEvidenceFingerprint,
   evaluateApprovalGovernanceGate,
+  evaluateDraftCommentPublishGate,
   isAppGeneratedComment,
   isCompleteMemo,
   isRestrictedJiraComment,
@@ -490,15 +491,30 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
 
   let postedCommentId = null;
   let commentError = null;
+  let draftCommentBlocked = false;
   if (postDraftComment) {
-    try {
-      const posted = await addJiraIssueComment(issue.key, memo.markdownDraft);
-      postedCommentId = posted?.id ? String(posted.id) : null;
-      if (postedCommentId) {
-        await recordAppCreatedCommentId(issue.key, postedCommentId);
+    const decisionCheck = await loadIssueDecisions(issue.key, { includeHistory: false });
+    const draftGate = evaluateDraftCommentPublishGate({
+      kit,
+      memo,
+      memoMeta: { evidenceFingerprint: memo.evidenceFingerprint },
+      kitOutdated,
+      decisionReadStatus: decisionCheck.decisionReadStatus,
+      requireExpectedFingerprint: false
+    });
+    if (!draftGate.allowed) {
+      draftCommentBlocked = true;
+      commentError = draftGate.reason;
+    } else {
+      try {
+        const posted = await addJiraIssueComment(issue.key, memo.markdownDraft);
+        postedCommentId = posted?.id ? String(posted.id) : null;
+        if (postedCommentId) {
+          await recordAppCreatedCommentId(issue.key, postedCommentId);
+        }
+      } catch (err) {
+        commentError = err.message;
       }
-    } catch (err) {
-      commentError = err.message;
     }
   }
 
@@ -506,6 +522,7 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
     ok: true,
     issueKey: issue.key,
     postedCommentId,
+    draftCommentBlocked,
     commentError,
     kitOutdated,
     kitOutdatedWarning: kitOutdated
@@ -756,6 +773,8 @@ export async function analyzeCandidateFeedbackAction(payload, context) {
       calibrationGaps: result.memo.calibrationGaps,
       recommendedFollowUpQuestions: result.memo.recommendedFollowUpQuestions,
       postedCommentId: result.postedCommentId,
+      draftCommentBlocked: Boolean(result.draftCommentBlocked),
+      commentError: result.commentError || null,
       humanApproval: approval || null,
       approvalIsCurrent,
       decisionStatus: view.decisionStatus,
@@ -1023,7 +1042,7 @@ export const panelResolvers = {
     }
   },
 
-  async postDraftMemoComment({ context }) {
+  async postDraftMemoComment({ payload, context }) {
     try {
       requireAuthenticatedAccountId(context);
       const issueKey = validateIssueKey(context?.extension?.issue?.key);
@@ -1046,10 +1065,19 @@ export const panelResolvers = {
         return { ok: false, sourceAccessDenied: true, error: sourceAccess.error };
       }
       if (!memoMeta) {
-        return { ok: false, error: 'Draft a decision memo first before posting it as a comment.' };
+        return { ok: false, missingOrIncompleteMemo: true, error: 'Draft a decision memo first before posting it as a comment.' };
       }
       // Always compute live strictly from caller's unrestricted comments & live JD hash — NEVER posts cached or legacy memos
-      const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
+      const view = await readCurrentDecisionView({
+        issueKey,
+        kit,
+        issue,
+        commentsData,
+        appCommentIds,
+        sourceAccess,
+        includeHistory: false
+      });
+      const liveSourceContentHash = view.liveSourceContentHash;
       const restrictedCount = commentsData.comments.filter(
         (c) => !isAppGeneratedComment(c, appCommentIds) && isRestrictedJiraComment(c)
       ).length;
@@ -1065,12 +1093,37 @@ export const panelResolvers = {
         appCommentIds,
         liveSourceContentHash
       });
+
+      const gate = evaluateDraftCommentPublishGate({
+        kit,
+        memo: liveMemo,
+        memoMeta,
+        kitOutdated: view.kitOutdated,
+        decisionReadStatus: view.decisionReadStatus,
+        expectedMemoFingerprint: payload?.expectedMemoFingerprint || '',
+        requireExpectedFingerprint: true
+      });
+      if (!gate.allowed) {
+        return {
+          ok: false,
+          kitOutdated: Boolean(gate.kitOutdated),
+          staleMemo: Boolean(gate.staleMemo),
+          missingMemoFingerprint: Boolean(gate.missingMemoFingerprint),
+          missingOrIncompleteMemo: Boolean(gate.missingOrIncompleteMemo),
+          decisionStatusUnavailable: Boolean(gate.decisionStatusUnavailable),
+          evidenceBlocked: Boolean(gate.evidenceBlocked),
+          truncatedEvidence: Boolean(gate.truncatedEvidence),
+          evidenceReadiness: liveMemo.evidenceReadiness,
+          error: gate.reason
+        };
+      }
+
       const posted = await addJiraIssueComment(issueKey, liveMemo.markdownDraft);
       const commentId = posted?.id ? String(posted.id) : null;
       if (commentId) {
         await recordAppCreatedCommentId(issueKey, commentId);
       }
-      return { ok: true, commentId };
+      return { ok: true, commentId, evidenceFingerprint: liveMemo.evidenceFingerprint };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -1702,17 +1755,21 @@ export const hubResolvers = {
               roleTitle: 'Restricted Confluence JD',
               workplaceSetting: null,
               hasKit: true,
+              kitOutdated: false,
               competencyCount: 0,
               customCompetencyCount: 0,
               scoredCount: 0,
               averageScore: null,
               hasMemo: false,
               memoIsStale: false,
+              commentsTruncated: false,
               evidenceReadiness: 'SOURCE_ACCESS_RESTRICTED',
               vagueFlagCount: 0,
               biasFlagCount: 0,
               missingScoreCount: 0,
               calibrationGapCount: 0,
+              unresolvedRefCount: 0,
+              scoreWithoutEvidenceCount: 0,
               approvalDecision: null,
               approvalIsCurrent: false,
               approvalHistoryCount: 0,
@@ -1804,17 +1861,21 @@ export const hubResolvers = {
             roleTitle: kit?.roleTitle || 'Kit not built yet',
             workplaceSetting: kit?.workplaceSetting || null,
             hasKit: Boolean(kit),
+            kitOutdated: Boolean(view?.kitOutdated),
             competencyCount,
             customCompetencyCount: kit?.customCompetencyCount || 0,
             scoredCount: scoredRows.length,
             averageScore,
             hasMemo: Boolean(memo),
             memoIsStale,
+            commentsTruncated: Boolean(memo?.commentsTruncated),
             evidenceReadiness: memo?.evidenceReadiness || 'NOT_ANALYZED',
             vagueFlagCount: memo?.vagueJudgementFlags?.length || 0,
             biasFlagCount: memo?.biasRiskFlags?.length || 0,
             missingScoreCount: memo?.missingScores?.length || 0,
             calibrationGapCount: memo?.calibrationGaps?.length || 0,
+            unresolvedRefCount: memo?.unresolvedCompetencyReferences?.length || 0,
+            scoreWithoutEvidenceCount: evidenceRows.filter((r) => r.status === 'Score Without Evidence').length,
             approvalDecision: approval?.decision || null,
             approvalIsCurrent,
             decisionStatus: view.decisionStatus,

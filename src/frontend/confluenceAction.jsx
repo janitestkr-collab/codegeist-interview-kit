@@ -177,6 +177,15 @@ const ConfluenceActionApp = () => {
                 </Text>
               </Stack>
             </SectionMessage>
+            {Array.isArray(createdResult.linkWarnings) && createdResult.linkWarnings.length > 0 ? (
+              <SectionMessage appearance="warning" title="Some Interview Tasks Were Created Without Auto-Linking">
+                <List type="unordered">
+                  {createdResult.linkWarnings.map((warning, idx) => (
+                    <ListItem key={idx}>{warning}</ListItem>
+                  ))}
+                </List>
+              </SectionMessage>
+            ) : null}
             <Inline space="space.100" shouldWrap>
               <Button appearance="primary" onClick={openCreatedIssue}>
                 Open {createdResult.issueKey} in Jira

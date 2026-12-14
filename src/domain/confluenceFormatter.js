@@ -243,7 +243,7 @@ export function buildDecisionBriefConfluenceHtml({
     strengthsHtml,
     '<h2>Concerns, Gaps &amp; Calibration Flags</h2>',
     concernsHtml,
-    '<h2>Flagged Vague Judgements Without Observable Evidence</h2>',
+    '<h2>Flagged Vague Judgments Without Observable Evidence</h2>',
     vagueHtml,
     followUpsHtml,
     latestDecisionHtml,

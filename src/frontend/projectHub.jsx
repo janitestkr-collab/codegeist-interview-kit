@@ -84,21 +84,28 @@ const footerStyle = xcss({
 const FILTER_OPTIONS = [
   { key: 'ALL', label: 'All' },
   { key: 'BLOCKED', label: 'Blocked' },
-  { key: 'READY', label: 'Ready' }
+  { key: 'READY', label: 'Ready' },
+  { key: 'DECIDED', label: 'Decided' }
 ];
 
-function extractCandidateDisplayName(summary, fallbackKey) {
+function extractCandidateDisplayInfo(summary, fallbackKey, isDemo = false) {
   const raw = String(summary || '').trim();
-  if (!raw) return fallbackKey || 'Candidate';
+  if (!raw) {
+    return { baseName: fallbackKey || 'Candidate', displayName: fallbackKey || 'Candidate', isFictional: Boolean(isDemo) };
+  }
+  const hasFictionalTag = /\(Fictional\)/i.test(raw) || Boolean(isDemo);
   const stripped = raw
     .replace(/^Candidate\s*:\s*/i, '')
-    .replace(/\s*\(Fictional\)\s*$/i, '')
+    .replace(/\s*\(Fictional\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
   const dashIdx = stripped.indexOf(' — ');
-  if (dashIdx > 0) {
-    return stripped.slice(0, dashIdx).trim();
-  }
-  return stripped || raw;
+  const baseName = dashIdx > 0 ? stripped.slice(0, dashIdx).trim() : stripped || raw;
+  return {
+    baseName,
+    displayName: hasFictionalTag ? `${baseName} (Fictional)` : baseName,
+    isFictional: hasFictionalTag
+  };
 }
 
 function makeInitials(name) {
@@ -115,96 +122,120 @@ function pluralize(count, singular, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+function formatHubDecision(decision) {
+  switch (decision) {
+    case 'PROCEED_TO_OFFER':
+      return { label: 'OFFER APPROVED', appearance: 'success' };
+    case 'FOLLOW_UP_INTERVIEW':
+      return { label: 'FOLLOW-UP', appearance: 'inprogress' };
+    case 'HOLD_MORE_EVIDENCE':
+      return { label: 'ON HOLD', appearance: 'moved' };
+    case 'DO_NOT_PROCEED':
+      return { label: 'DECLINED', appearance: 'removed' };
+    default:
+      return { label: String(decision || 'DECIDED').replace(/_/g, ' '), appearance: 'default' };
+  }
+}
+
 /**
- * Single classification source for the 3-KPI strip, All|Blocked|Ready filters, and table status badges.
- * Guarantees Active Loops = Ready for Debrief + Blocked on Evidence.
+ * Single classification source for KPIs, All|Blocked|Ready|Decided filters, and table status/decision badges.
+ * Separates evidence readiness from recorded human decision so blockers never hide a current decision,
+ * HOLD/FOLLOW_UP never map to APPROVED, and settled/decided cases never inflate pending Ready for Debrief.
+ * Guarantees Active Loops = Ready for Debrief + Blocked on Evidence + Decided.
  */
 function classifyCandidateHubState(c) {
-  if (c.sourceAccessRestricted) {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: 'Source JD access restricted'
-    };
-  }
+  // 1. Human decision badge (independent of evidence blockers)
+  let decisionBadge = null;
   if (c.decisionReadStatus === 'UNAVAILABLE') {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: 'Decision status unavailable'
-    };
-  }
-  if (c.approvalDecision && !c.approvalIsCurrent) {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'RE-REVIEW',
-      statusAppearance: 'moved',
-      gatesSummary: 'Evidence changed since prior decision'
-    };
-  }
-  if (!c.hasKit) {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: 'Interview kit not built'
-    };
-  }
-  if (!c.hasMemo) {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: 'Awaiting feedback analysis'
-    };
-  }
-  if (c.memoIsStale) {
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: 'Memo out of date · re-analyze'
-    };
+    decisionBadge = { label: 'DECISION UNAVAILABLE', appearance: 'removed' };
+  } else if (c.approvalDecision && c.approvalIsCurrent) {
+    decisionBadge = formatHubDecision(c.approvalDecision);
+  } else if (c.approvalDecision && !c.approvalIsCurrent) {
+    const prior = formatHubDecision(c.approvalDecision);
+    decisionBadge = { label: `RE-REVIEW (${prior.label})`, appearance: 'moved' };
   }
 
-  const hasBlockers =
-    c.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION' ||
-    (c.vagueFlagCount || 0) > 0 ||
-    (c.biasFlagCount || 0) > 0 ||
-    (c.missingScoreCount || 0) > 0 ||
-    (c.calibrationGapCount || 0) > 0;
+  // 2. Evidence readiness (shares exact mandatory blocker rules with server & panel; vague notes are advisory only)
+  let evidenceStatus = 'READY';
+  let evidenceAppearance = 'success';
+  let gatesSummary = '';
 
-  if (hasBlockers) {
-    const parts = [];
-    if ((c.vagueFlagCount || 0) > 0) parts.push(`${c.vagueFlagCount} vague`);
-    if ((c.biasFlagCount || 0) > 0) parts.push(pluralize(c.biasFlagCount, 'bias flag'));
-    if ((c.calibrationGapCount || 0) > 0) parts.push(pluralize(c.calibrationGapCount, 'calibration split'));
-    if ((c.missingScoreCount || 0) > 0) parts.push(`${c.missingScoreCount} missing`);
-    if (parts.length === 0) parts.push('Needs observable evidence');
-    return {
-      bucket: 'BLOCKED',
-      statusLabel: 'BLOCKED',
-      statusAppearance: 'removed',
-      gatesSummary: parts.join(' · ')
-    };
+  const advisorySuffix =
+    (c.vagueFlagCount || 0) > 0 ? ` · ${pluralize(c.vagueFlagCount, 'advisory note')}` : '';
+
+  if (c.sourceAccessRestricted) {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Source JD access restricted';
+  } else if (c.decisionReadStatus === 'UNAVAILABLE') {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Decision status unavailable';
+  } else if (!c.hasKit) {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Interview kit not built';
+  } else if (c.kitOutdated) {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Job description updated · refresh kit';
+  } else if (!c.hasMemo) {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Awaiting feedback analysis';
+  } else if (c.memoIsStale) {
+    evidenceStatus = 'BLOCKED';
+    evidenceAppearance = 'removed';
+    gatesSummary = 'Feedback changed · re-analyze';
+  } else {
+    const isTruncated = Boolean(c.commentsTruncated || c.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY');
+    const hasMandatoryBlockers =
+      isTruncated ||
+      c.evidenceReadiness !== 'READY_FOR_HUMAN_DECISION' ||
+      (c.biasFlagCount || 0) > 0 ||
+      (c.missingScoreCount || 0) > 0 ||
+      (c.calibrationGapCount || 0) > 0 ||
+      (c.unresolvedRefCount || 0) > 0 ||
+      (c.scoreWithoutEvidenceCount || 0) > 0;
+
+    if (hasMandatoryBlockers) {
+      evidenceStatus = 'BLOCKED';
+      evidenceAppearance = 'removed';
+      const parts = [];
+      if (isTruncated) parts.push('comment history truncated');
+      if ((c.biasFlagCount || 0) > 0) parts.push(pluralize(c.biasFlagCount, 'bias flag'));
+      if ((c.calibrationGapCount || 0) > 0) parts.push(pluralize(c.calibrationGapCount, 'calibration split'));
+      if ((c.missingScoreCount || 0) > 0) parts.push(`${c.missingScoreCount} missing`);
+      if ((c.scoreWithoutEvidenceCount || 0) > 0) parts.push(`${c.scoreWithoutEvidenceCount} unscored evidence`);
+      if ((c.unresolvedRefCount || 0) > 0) parts.push(pluralize(c.unresolvedRefCount, 'unresolved ref'));
+      if (parts.length === 0) parts.push('Needs observable evidence');
+      gatesSummary = `${parts.join(' · ')}${advisorySuffix}`;
+    } else {
+      evidenceStatus = 'READY';
+      evidenceAppearance = 'success';
+      gatesSummary =
+        (c.vagueFlagCount || 0) > 0
+          ? `0 blockers · ${pluralize(c.vagueFlagCount, 'advisory note')}`
+          : '0 blockers · aligned';
+    }
   }
 
-  if (c.approvalDecision && c.approvalIsCurrent) {
-    return {
-      bucket: 'READY',
-      statusLabel: c.approvalDecision === 'DO_NOT_PROCEED' ? 'DECLINED' : 'APPROVED',
-      statusAppearance: c.approvalDecision === 'DO_NOT_PROCEED' ? 'removed' : 'success',
-      gatesSummary: `0 vague · 0 bias flags`
-    };
-  }
+  // 3. Mutually exclusive Hub bucket: settled/current decisions are excluded from pending Ready for Debrief
+  const hasCurrentDecision = Boolean(
+    c.approvalDecision &&
+      c.approvalIsCurrent &&
+      !c.sourceAccessRestricted &&
+      c.decisionReadStatus !== 'UNAVAILABLE' &&
+      !c.kitOutdated
+  );
+  const bucket = hasCurrentDecision ? 'DECIDED' : evidenceStatus;
 
   return {
-    bucket: 'READY',
-    statusLabel: 'READY',
-    statusAppearance: 'success',
-    gatesSummary: '0 vague · 0 bias flags'
+    bucket,
+    evidenceStatus,
+    evidenceAppearance,
+    decisionBadge,
+    gatesSummary
   };
 }
 
@@ -338,12 +369,20 @@ const ProjectHubApp = () => {
     [classifiedCandidates]
   );
 
+  const decidedCount = useMemo(
+    () => classifiedCandidates.filter((item) => item.hubState.bucket === 'DECIDED').length,
+    [classifiedCandidates]
+  );
+
   const filteredCandidates = useMemo(() => {
     if (filter === 'BLOCKED') {
       return classifiedCandidates.filter((item) => item.hubState.bucket === 'BLOCKED');
     }
     if (filter === 'READY') {
       return classifiedCandidates.filter((item) => item.hubState.bucket === 'READY');
+    }
+    if (filter === 'DECIDED') {
+      return classifiedCandidates.filter((item) => item.hubState.bucket === 'DECIDED');
     }
     return classifiedCandidates;
   }, [classifiedCandidates, filter]);
@@ -373,14 +412,14 @@ const ProjectHubApp = () => {
       { key: 'role', content: 'Role' },
       { key: 'coverage', content: 'Coverage' },
       { key: 'gates', content: 'Evidence Gates' },
-      { key: 'status', content: 'Status' },
+      { key: 'status', content: 'Readiness & Decision' },
       { key: 'action', content: 'Action' }
     ]
   };
 
   const tableRows = filteredCandidates.map(({ candidate: c, hubState }) => {
-    const displayName = extractCandidateDisplayName(c.summary, c.key);
-    const initials = makeInitials(displayName);
+    const { baseName, displayName } = extractCandidateDisplayInfo(c.summary, c.key, c.isDemo);
+    const initials = makeInitials(baseName);
 
     return {
       key: c.key,
@@ -407,7 +446,9 @@ const ProjectHubApp = () => {
         },
         {
           key: 'coverage',
-          content: c.hasKit ? (
+          content: c.sourceAccessRestricted ? (
+            <Text color="color.text.subtlest">Unavailable</Text>
+          ) : c.hasKit ? (
             <Text>
               {c.scoredCount} / {c.competencyCount} scored
             </Text>
@@ -422,15 +463,22 @@ const ProjectHubApp = () => {
         {
           key: 'status',
           content: (
-            <Lozenge appearance={hubState.statusAppearance}>
-              {hubState.statusLabel}
-            </Lozenge>
+            <Inline space="space.050" alignBlock="center" shouldWrap>
+              <Lozenge appearance={hubState.evidenceAppearance}>
+                {hubState.evidenceStatus}
+              </Lozenge>
+              {hubState.decisionBadge ? (
+                <Lozenge appearance={hubState.decisionBadge.appearance}>
+                  {hubState.decisionBadge.label}
+                </Lozenge>
+              ) : null}
+            </Inline>
           )
         },
         {
           key: 'action',
           content: (
-            <Button appearance="link" spacing="none" onClick={() => openIssue(c.key)}>
+            <Button appearance="subtle" spacing="none" onClick={() => openIssue(c.key)}>
               Open Issue →
             </Button>
           )
@@ -461,13 +509,15 @@ const ProjectHubApp = () => {
             >
               Refresh
             </Button>
-            <Button
-              appearance={hasActiveLoops ? 'subtle' : 'primary'}
-              isDisabled={busy || !state?.permissions?.canCreate}
-              onClick={() => setShowDemoModal(true)}
-            >
-              Seed Demo Loop
-            </Button>
+            {hasActiveLoops ? (
+              <Button
+                appearance="primary"
+                isDisabled={busy || !state?.permissions?.canCreate}
+                onClick={() => setShowDemoModal(true)}
+              >
+                Seed Demo Loop
+              </Button>
+            ) : null}
           </Inline>
         </Inline>
 
@@ -485,7 +535,7 @@ const ProjectHubApp = () => {
 
         {kpis ? (
           <>
-            {/* Hairline 3-KPI Strip */}
+            {/* Hairline KPI Strip */}
             <Box xcss={kpiStripStyle}>
               <Inline space="space.0" alignBlock="center" shouldWrap>
                 <Box xcss={kpiItemFirstStyle}>
@@ -504,6 +554,12 @@ const ProjectHubApp = () => {
                   <Inline space="space.100" alignBlock="baseline">
                     <Heading size="xlarge">{blockedCount}</Heading>
                     <Text size="small" color="color.text.subtle">Blocked on Evidence</Text>
+                  </Inline>
+                </Box>
+                <Box xcss={kpiItemDividedStyle}>
+                  <Inline space="space.100" alignBlock="baseline">
+                    <Heading size="xlarge">{decidedCount}</Heading>
+                    <Text size="small" color="color.text.subtle">Decided</Text>
                   </Inline>
                 </Box>
               </Inline>
@@ -559,7 +615,7 @@ const ProjectHubApp = () => {
               <Box xcss={emptyCardStyle}>
                 <EmptyState
                   header="No hiring candidates in this project yet"
-                  description="Try the full structured hiring loop in 1 click without CLI scripts or API tokens. Seeding the fictional demo creates 1 Confluence Job Description and 3 clearly labeled fictional candidates illustrating missing scores, a 2-point calibration split, and a high-severity bias risk flag."
+                  description="Try the full structured hiring loop in 1 click without CLI scripts or API tokens. Seeding the fictional demo creates 1 Confluence Job Description and 3 clearly labeled fictional candidates — all 3 start Blocked on Evidence (missing score, 2-point calibration split, and a high-severity bias risk flag). Add the 1 missing score on Priya Nair to walk through the Blocked → Ready for Debrief transition."
                   primaryAction={
                     <Button
                       appearance="primary"
@@ -614,13 +670,13 @@ const ProjectHubApp = () => {
                     </Text>
                   </SectionMessage>
                   <Text size="small">
-                    • Priya Nair — Strong observable evidence + 2 vague phrases + 1 missing competency score
+                    • Priya Nair (Fictional) — Starts Blocked (3/4 competencies scored, 1 missing score + 2 advisory vague phrases). Add the 4th score in the Feedback tab to flip to Ready for Debrief.
                   </Text>
                   <Text size="small">
-                    • Jordan Alvarez — 2-point interviewer calibration split (2/4 vs 4/4) + 3 vague flags
+                    • Jordan Alvarez (Fictional) — Starts Blocked (2-point interviewer calibration split 2/4 vs 4/4 + 1 missing score + 3 advisory vague flags).
                   </Text>
                   <Text size="small">
-                    • Sam Rivera — HIGH-severity protected-characteristic bias risk flag + concrete evidence
+                    • Sam Rivera (Fictional) — Starts Blocked (HIGH-severity protected-characteristic bias risk flag + 1 missing score alongside concrete evidence).
                   </Text>
                   <Box>
                     <Label labelFor="demo-space-select">Target Confluence Space for Sample JD</Label>

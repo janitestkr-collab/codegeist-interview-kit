@@ -56,22 +56,39 @@ test('Rovo/MCP build-interview-kit action reads Confluence JD and stores kit in 
   }
 });
 
-test('Rovo/MCP analyze-candidate-feedback groups evidence, flags vague phrases & missing scores, posts DRAFT comment, never auto-decides', async () => {
+test('Rovo/MCP analyze-candidate-feedback groups evidence, flags vague phrases & missing scores, gates DRAFT comment until ready, never auto-decides', async () => {
   const env = createMockAtlassianEnvironment();
   setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
   const ctx = { accountId: 'acct-mgr-1' };
   try {
     await buildInterviewKitAction({ issueKey: 'HIRE-1', confluencePageId: '55501' }, ctx);
-    const memoRes = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
+    const blockedRes = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
 
+    assert.equal(blockedRes.success, true);
+    assert.equal(blockedRes.status, 'DRAFT_PENDING_HUMAN_APPROVAL');
+    assert.equal(blockedRes.autoDecisionBlocked, true);
+    assert.equal(blockedRes.evidenceReadiness, 'NEEDS_MORE_EVIDENCE');
+    assert.ok(blockedRes.vagueJudgementFlags.length >= 2);
+    assert.equal(blockedRes.missingScores.length, 1);
+    assert.equal(blockedRes.postedCommentId, null, 'Draft comment must be gated while mandatory blockers remain');
+    assert.equal(blockedRes.draftCommentBlocked, true);
+    assert.equal(env.jiraComments.get('HIRE-1').length, 3);
+
+    // Complete the 4th competency score so mandatory blockers clear -> draft comment now posts cleanly
+    env.jiraComments.get('HIRE-1').push({
+      id: '30004',
+      author: { displayName: 'Elena Ortiz', accountId: 'acct-ortiz' },
+      created: '2026-11-29T04:00:00.000Z',
+      updated: '2026-11-29T04:00:00.000Z',
+      body: textToAdf(
+        'Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (3/4): Audited 40 patient intake charts weekly and verified insurance eligibility before check-in with zero billing rejects.'
+      )
+    });
+    const memoRes = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
     assert.equal(memoRes.success, true);
-    assert.equal(memoRes.status, 'DRAFT_PENDING_HUMAN_APPROVAL');
-    assert.equal(memoRes.autoDecisionBlocked, true);
-    assert.equal(memoRes.evidenceReadiness, 'NEEDS_MORE_EVIDENCE');
-    assert.ok(memoRes.vagueJudgementFlags.length >= 2);
-    assert.equal(memoRes.missingScores.length, 1);
+    assert.equal(memoRes.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
     assert.ok(memoRes.postedCommentId);
-    assert.equal(env.jiraComments.get('HIRE-1').length, 4);
+    assert.equal(env.jiraComments.get('HIRE-1').length, 5);
 
     // Re-running analysis must ignore our own DRAFT comment
     const secondRun = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: false }, ctx);
@@ -1040,13 +1057,38 @@ test('G3b-4 (Item 4): Restricted Jira comments & restricted Confluence JDs never
   try {
     // 1. User A (can see restricted comment + Confluence JD) builds kit and analyzes feedback
     await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctxA });
+    const blockedMemoA = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctxA });
+    assert.equal(blockedMemoA.ok, true);
+    assert.equal(blockedMemoA.memo.excludedRestrictedCommentCount, 1);
+    assert.doesNotMatch(JSON.stringify(blockedMemoA.memo), /SECRET_HR_NOTE/, 'Restricted comment must NEVER enter shared memo');
+
+    // Blocked candidate (missing public 4th score) must NOT post a draft comment
+    const blockedPost = await panelResolvers.postDraftMemoComment({
+      payload: { expectedMemoFingerprint: blockedMemoA.memo.evidenceFingerprint },
+      context: ctxA
+    });
+    assert.equal(blockedPost.ok, false);
+    assert.equal(blockedPost.evidenceBlocked, true);
+
+    // Add public 4th score so candidate is Ready while restricted HR comment remains excluded -> draft post succeeds & never leaks SECRET_HR_NOTE
+    env.jiraComments.get('HIRE-1').push({
+      id: '77002',
+      author: { displayName: 'Elena Ortiz', accountId: 'acct-ortiz' },
+      created: '2026-11-29T04:05:00.000Z',
+      updated: '2026-11-29T04:05:00.000Z',
+      body: textToAdf('Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (3/4): Verified 40 patient intake charts weekly with zero billing rejects.')
+    });
     const memoA = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctxA });
     assert.equal(memoA.ok, true);
+    assert.equal(memoA.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
     assert.equal(memoA.memo.excludedRestrictedCommentCount, 1);
     assert.doesNotMatch(JSON.stringify(memoA.memo), /SECRET_HR_NOTE/, 'Restricted comment must NEVER enter shared memo');
 
-    // Posting a public draft comment must NOT leak SECRET_HR_NOTE
-    const postedDraft = await panelResolvers.postDraftMemoComment({ context: ctxA });
+    // Posting a public draft comment must require reviewed fingerprint and must NOT leak SECRET_HR_NOTE
+    const postedDraft = await panelResolvers.postDraftMemoComment({
+      payload: { expectedMemoFingerprint: memoA.memo.evidenceFingerprint },
+      context: ctxA
+    });
     assert.equal(postedDraft.ok, true);
     const draftComment = env.jiraComments.get('HIRE-1').find((c) => c.id === postedDraft.commentId);
     assert.doesNotMatch(JSON.stringify(draftComment), /SECRET_HR_NOTE/);
@@ -1445,7 +1487,30 @@ test('G3c-5: Live-only memo leaves zero quotes/names in KVS, handles public->res
       /UNIQUE_PUBLIC_THEN_RESTRICTED_EVIDENCE/
     );
 
-    const draftPostAfterRestrict = await panelResolvers.postDraftMemoComment({ context: ctxA });
+    // Stale/blocked draft post immediately after restriction MUST be refused
+    const staleDraftPost = await panelResolvers.postDraftMemoComment({
+      payload: { expectedMemoFingerprint: memo1.memo.evidenceFingerprint },
+      context: ctxA
+    });
+    assert.equal(staleDraftPost.ok, false);
+    assert.equal(staleDraftPost.staleMemo, true);
+
+    // Replace the restricted score with a public score, re-analyze, and verify posted draft still omits restricted quote
+    env.jiraComments.get('HIRE-1').push({
+      id: '91002',
+      author: { displayName: 'Elena Ortiz', accountId: 'acct-ortiz' },
+      created: '2026-11-29T04:10:00.000Z',
+      updated: '2026-11-29T04:10:00.000Z',
+      body: textToAdf('Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (3/4): Verified 45 patient appointment schedules weekly without double-bookings.')
+    });
+    const readyAfterRestrict = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctxA });
+    assert.equal(readyAfterRestrict.ok, true);
+    assert.equal(readyAfterRestrict.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+
+    const draftPostAfterRestrict = await panelResolvers.postDraftMemoComment({
+      payload: { expectedMemoFingerprint: readyAfterRestrict.memo.evidenceFingerprint },
+      context: ctxA
+    });
     assert.equal(draftPostAfterRestrict.ok, true);
     const postedDraft = env.jiraComments.get('HIRE-1').find((c) => c.id === draftPostAfterRestrict.commentId);
     assert.doesNotMatch(JSON.stringify(postedDraft), /UNIQUE_PUBLIC_THEN_RESTRICTED_EVIDENCE/);
