@@ -304,3 +304,263 @@ test('G3-Stage25 #2, #4, #5, #6, #7, #8, #9 & Visual/Metrics UI source invariant
   assert.match(hubSrc, /c\.sourceAccessRestricted \? \(\s*<Text color="color\.text\.subtlest">Unavailable<\/Text>/);
   assert.match(hubSrc, /\{hasActiveLoops \? \(\s*<Button\s+appearance="primary"/);
 });
+
+test('G3-Stage25 Blocker #1: analyze-and-post (Jira panel + Rovo) enforces prior-reviewed fingerprint; missing, wrong, and post-edit stale fingerprints NEVER post', async () => {
+  const env = createMockAtlassianEnvironment();
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const rovoCtx = { accountId: 'acct-hiring-mgr' };
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+    addPublicSchedulingScore(env, 'HIRE-1');
+    const commentsBefore = env.jiraComments.get('HIRE-1').length;
+
+    // 1. First analyze-and-post (no prior stored memo) refreshes memo, does NOT post
+    const firstPanel = await panelResolvers.analyzeFeedback({
+      payload: { postDraftComment: true },
+      context: ctx
+    });
+    assert.equal(firstPanel.ok, true);
+    assert.equal(firstPanel.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+    assert.equal(firstPanel.postedCommentId, null);
+    assert.equal(firstPanel.draftCommentBlocked, true);
+    assert.ok(firstPanel.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore);
+
+    const fp1 = firstPanel.memo.evidenceFingerprint;
+
+    // 2. Missing fingerprint on panel + Rovo NEVER posts even when prior memo matches live state
+    const panelMissing = await panelResolvers.analyzeFeedback({
+      payload: { postDraftComment: true },
+      context: ctx
+    });
+    assert.equal(panelMissing.ok, true);
+    assert.equal(panelMissing.postedCommentId, null);
+    assert.equal(panelMissing.draftCommentBlocked, true);
+    assert.ok(panelMissing.commentPostBlockedReason);
+
+    const rovoMissing = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true },
+      rovoCtx
+    );
+    assert.equal(rovoMissing.success, true);
+    assert.equal(rovoMissing.postedCommentId, null);
+    assert.equal(rovoMissing.draftCommentBlocked, true);
+    assert.ok(rovoMissing.commentPostBlockedReason);
+
+    // 3. Wrong fingerprint on panel + Rovo NEVER posts
+    const panelWrong = await panelResolvers.analyzeFeedback({
+      payload: { postDraftComment: true, reviewedMemoFingerprint: 'f'.repeat(64) },
+      context: ctx
+    });
+    assert.equal(panelWrong.ok, true);
+    assert.equal(panelWrong.postedCommentId, null);
+    assert.equal(panelWrong.draftCommentBlocked, true);
+    assert.ok(panelWrong.commentPostBlockedReason);
+
+    const rovoWrong = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: 'f'.repeat(64) },
+      rovoCtx
+    );
+    assert.equal(rovoWrong.success, true);
+    assert.equal(rovoWrong.postedCommentId, null);
+    assert.equal(rovoWrong.draftCommentBlocked, true);
+    assert.ok(rovoWrong.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore);
+
+    // 4. Post-edit stale fingerprint: edit feedback after review -> old fp1 MUST NOT post via panel or Rovo
+    const addedComment = env.jiraComments.get('HIRE-1').find((c) => c.id === '88101');
+    addedComment.body = textToAdf(
+      'Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (4/4): Audited 55 patient intake charts per week and verified insurance eligibility before check-in with zero billing rejects.'
+    );
+    addedComment.updated = '2026-11-29T06:00:00.000Z';
+
+    const panelStale = await panelResolvers.analyzeFeedback({
+      payload: { postDraftComment: true, reviewedMemoFingerprint: fp1 },
+      context: ctx
+    });
+    assert.equal(panelStale.ok, true);
+    assert.equal(panelStale.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+    assert.notEqual(panelStale.memo.evidenceFingerprint, fp1, 'Edited feedback must produce a new fingerprint');
+    assert.equal(panelStale.postedCommentId, null, 'Stale reviewed fingerprint must NOT post after feedback edit');
+    assert.equal(panelStale.draftCommentBlocked, true);
+    assert.ok(panelStale.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore);
+
+    // Edit again and verify Rovo also rejects stale fp2 while returning refreshed fp3
+    const fp2 = panelStale.memo.evidenceFingerprint;
+    addedComment.body = textToAdf(
+      'Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (4/4): Audited 60 patient intake charts per week and verified insurance eligibility before check-in with zero billing rejects.'
+    );
+    addedComment.updated = '2026-11-29T06:30:00.000Z';
+
+    const rovoStale = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: fp2 },
+      rovoCtx
+    );
+    assert.equal(rovoStale.success, true);
+    assert.equal(rovoStale.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+    assert.notEqual(rovoStale.evidenceFingerprint, fp2);
+    assert.equal(rovoStale.postedCommentId, null, 'Rovo analyze-and-post must NOT post when feedback changed since prior review');
+    assert.equal(rovoStale.draftCommentBlocked, true);
+    assert.ok(rovoStale.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore);
+
+    // 5. Confirmed call with matching prior-reviewed fp3 posts cleanly via panel AND Rovo
+    const fp3 = rovoStale.evidenceFingerprint;
+    const panelConfirmed = await panelResolvers.analyzeFeedback({
+      payload: { postDraftComment: true, reviewedMemoFingerprint: fp3 },
+      context: ctx
+    });
+    assert.equal(panelConfirmed.ok, true);
+    assert.ok(panelConfirmed.postedCommentId);
+    assert.equal(panelConfirmed.draftCommentBlocked, false);
+    assert.equal(panelConfirmed.commentPostBlockedReason, null);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore + 1);
+
+    const rovoConfirmed = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: fp3 },
+      rovoCtx
+    );
+    assert.equal(rovoConfirmed.success, true);
+    assert.ok(rovoConfirmed.postedCommentId);
+    assert.equal(rovoConfirmed.draftCommentBlocked, false);
+    assert.equal(rovoConfirmed.commentPostBlockedReason, null);
+    assert.equal(env.jiraComments.get('HIRE-1').length, commentsBefore + 2);
+  } finally {
+    resetAtlassianClients();
+  }
+});
+
+test('G3-Stage25 Blocker #2: Cross-audience disclosure — denied Confluence JD reader never sees restricted page title or custom rubric name in posted Jira draft comments (both paths) + 100% preview parity', async () => {
+  const env = createMockAtlassianEnvironment();
+  const SYNTHETIC_PAGE_TITLE = 'CONFIDENTIAL_JD_TITLE_PROJECT_ORION_991';
+  const SYNTHETIC_CUSTOM_COMP = 'ORION_PROPRIETARY_TRIAGE_RUBRIC_991';
+
+  // Seed a Confluence JD page whose title & custom competency name MUST NEVER leak into issue-wide Jira comments
+  env.confluencePages.set('55599', {
+    id: '55599',
+    spaceId: '100',
+    title: SYNTHETIC_PAGE_TITLE,
+    version: { number: 1 },
+    _links: { webui: '/spaces/HR/pages/55599' },
+    body: {
+      storage: {
+        representation: 'storage',
+        value: [
+          '<h1>Role Overview</h1>',
+          '<p>Pediatric clinic front desk EHR scheduling, HIPAA hygiene checklists, parent de-escalation, and shift handoffs.</p>',
+          '<h2>Custom Competencies</h2>',
+          `<ul><li>${SYNTHETIC_CUSTOM_COMP} (Owner: Clinical Director): Handles confidential escalation checklists without errors.</li></ul>`
+        ].join('')
+      }
+    }
+  });
+
+  // Ensure Jira issue description has NO Interview Loop Role line so kit.roleTitle defaults to SYNTHETIC_PAGE_TITLE
+  env.jiraIssues.get('HIRE-1').fields.description = textToAdf('Candidate tracking issue for clinic role.');
+  // Clear prior comments so we control every public comment cleanly
+  env.jiraComments.set('HIRE-1', []);
+
+  setAtlassianClientsForTest({ apiClient: env.mockApi, kvsClient: env.mockKvs });
+  const rovoCtx = { accountId: 'acct-hiring-mgr' };
+  const deniedPanelCtx = { accountId: 'acct-denied-reader', extension: { issue: { key: 'HIRE-1' } } };
+  const deniedHubCtx = { accountId: 'acct-denied-reader', extension: { project: { key: 'HIRE' } } };
+
+  const normalizeWs = (str) => String(str || '').replace(/\s+/g, ' ').trim();
+  const adfToText = (body) =>
+    (body?.content || [])
+      .map((node) => (node.content || []).map((c) => c.text || '').join(''))
+      .join('\n');
+
+  try {
+    const built = await panelResolvers.buildKit({ payload: { confluencePageId: '55599' }, context: ctx });
+    assert.equal(built.ok, true);
+    assert.equal(built.kit.roleTitle, SYNTHETIC_PAGE_TITLE, 'Fixture should default roleTitle to Confluence page title');
+    assert.equal(built.kit.competencies[0].isCustom, true);
+    assert.equal(built.kit.competencies[0].name, SYNTHETIC_CUSTOM_COMP);
+
+    // 0. Even while blocked (unscored custom competency + follow-up question), markdownDraft must not leak title or custom name
+    const blockedAnalyze = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.equal(blockedAnalyze.ok, true);
+    assert.doesNotMatch(blockedAnalyze.memo.markdownDraft, new RegExp(SYNTHETIC_PAGE_TITLE));
+    assert.doesNotMatch(blockedAnalyze.memo.markdownDraft, new RegExp(SYNTHETIC_CUSTOM_COMP));
+    assert.match(blockedAnalyze.memo.markdownDraft, /Competency 1 \[CC-/);
+
+    // 1. Submit structured public feedback for all 4 competencies so candidate reaches READY_FOR_HUMAN_DECISION
+    for (const comp of built.kit.competencies) {
+      const sub = await panelResolvers.submitStructuredFeedback({
+        payload: {
+          interviewerName: 'Dr. Hannah Sato',
+          competencyId: comp.id,
+          competencyName: comp.name,
+          score: 4,
+          evidence: 'Walked through auditing 30 clinic checklists per week and resolving 2 scheduling errors before patient check-in.'
+        },
+        context: ctx
+      });
+      assert.equal(sub.ok, true);
+    }
+
+    // 2. Analyze once and capture preview text (memo.markdownDraft rendered verbatim by index.jsx)
+    const analyzed = await panelResolvers.analyzeFeedback({ payload: { postDraftComment: false }, context: ctx });
+    assert.equal(analyzed.ok, true);
+    assert.equal(analyzed.memo.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+    const previewText = analyzed.memo.markdownDraft;
+    const reviewedFp = analyzed.memo.evidenceFingerprint;
+
+    assert.doesNotMatch(previewText, new RegExp(SYNTHETIC_PAGE_TITLE), 'UI preview must omit Confluence JD page title');
+    assert.doesNotMatch(previewText, new RegExp(SYNTHETIC_CUSTOM_COMP), 'UI preview must omit custom rubric name');
+    assert.match(previewText, /Issue: HIRE-1 — Interview Debrief Draft/);
+    assert.match(previewText, /Competency 1 \[CC-/);
+
+    // 3. Publish via BOTH paths: postDraftMemoComment AND analyzeCandidateFeedbackAction({ postDraftComment: true })
+    const directPost = await panelResolvers.postDraftMemoComment({
+      payload: { expectedMemoFingerprint: reviewedFp },
+      context: ctx
+    });
+    assert.equal(directPost.ok, true);
+    assert.ok(directPost.commentId);
+
+    const rovoPost = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: reviewedFp },
+      rovoCtx
+    );
+    assert.equal(rovoPost.success, true);
+    assert.ok(rovoPost.postedCommentId);
+
+    // 4. Denied reader (no Confluence JD access, no restricted comments): panel blocked, Hub redacted,
+    //    yet public Jira comments are readable — NEITHER posted comment may contain page title or custom rubric name!
+    env.setConfluenceAccess(false);
+    env.setCanSeeRestrictedComments(false);
+
+    const deniedPanel = await panelResolvers.getPanelState({ context: deniedPanelCtx });
+    assert.equal(deniedPanel.ok, false);
+    assert.equal(deniedPanel.sourceAccessDenied, true);
+
+    const deniedHub = await hubResolvers.getProjectHubState({ payload: {}, context: deniedHubCtx });
+    assert.equal(deniedHub.ok, true);
+    const hubRow = deniedHub.candidates.find((c) => c.key === 'HIRE-1');
+    assert.equal(hubRow.sourceAccessRestricted, true);
+
+    const directComment = env.jiraComments.get('HIRE-1').find((c) => c.id === directPost.commentId);
+    const rovoComment = env.jiraComments.get('HIRE-1').find((c) => c.id === rovoPost.postedCommentId);
+    assert.ok(directComment, 'Direct posted Jira draft comment must exist');
+    assert.ok(rovoComment, 'Rovo posted Jira draft comment must exist');
+
+    const directText = adfToText(directComment.body);
+    const rovoText = adfToText(rovoComment.body);
+
+    for (const [label, text] of [['postDraftMemoComment', directText], ['analyzeCandidateFeedbackAction', rovoText]]) {
+      assert.doesNotMatch(text, new RegExp(SYNTHETIC_PAGE_TITLE), `${label} leaked restricted Confluence JD page title`);
+      assert.doesNotMatch(text, new RegExp(SYNTHETIC_CUSTOM_COMP), `${label} leaked restricted custom competency name`);
+      assert.match(text, /Competency 1 \[CC-/, `${label} must emit stable generic label for custom competency`);
+      assert.equal(
+        normalizeWs(text),
+        normalizeWs(previewText),
+        `${label} posted Jira comment must match UI preview 100% after whitespace normalization`
+      );
+    }
+  } finally {
+    resetAtlassianClients();
+  }
+});

@@ -555,7 +555,9 @@ export function analyzeInterviewerFeedback({
       concernsAndGaps.push(`Missing score for "${comp.name}" (suggested owner: ${comp.interviewerRole}).`);
       if (comp.questions?.[0]) {
         recommendedFollowUpQuestions.push({
+          competencyId: comp.id,
           competencyName: comp.name,
+          isCustom: Boolean(comp.isCustom),
           reason: 'Not yet scored',
           question: comp.questions[0].prompt
         });
@@ -573,7 +575,9 @@ export function analyzeInterviewerFeedback({
       concernsAndGaps.push(`Calibration disagreement across ${distinctScores.length} interviewers on "${comp.name}" (${minScore}/4 vs ${maxScore}/4).`);
       if (comp.questions?.[1]) {
         recommendedFollowUpQuestions.push({
+          competencyId: comp.id,
           competencyName: comp.name,
+          isCustom: Boolean(comp.isCustom),
           reason: `Score split (${minScore}/4 vs ${maxScore}/4)`,
           question: comp.questions[1].prompt
         });
@@ -596,6 +600,9 @@ export function analyzeInterviewerFeedback({
     evidenceTable.push({
       competencyId: comp.id,
       competencyName: comp.name,
+      order: comp.order || evidenceTable.length + 1,
+      isCustom: Boolean(comp.isCustom),
+      stableRef: comp.stableRef || null,
       interviewerRole: comp.interviewerRole,
       scores: distinctScores,
       scoreCount: numericScores.length,
@@ -683,10 +690,27 @@ export function analyzeInterviewerFeedback({
 }
 
 /**
+ * Build a cross-audience-safe competency label for issue-wide Jira draft comments.
+ * Built-in catalog names remain readable; custom rubric names from source JDs are
+ * replaced with stable generic labels ("Competency 1 [CC-...]") so Jira readers without
+ * Confluence JD read access never see restricted custom rubric names.
+ */
+function publicDraftCompetencyLabel(row, idx) {
+  const num = row?.order || idx + 1;
+  const isCustom = Boolean(row?.isCustom) || String(row?.competencyId || '').startsWith('custom-');
+  if (isCustom) {
+    const ref = row?.stableRef || (row?.competencyName ? computeCustomCompetencyRef(row.competencyName) : '');
+    return ref ? `Competency ${num} [${ref}]` : `Competency ${num}`;
+  }
+  return row?.competencyName || `Competency ${num}`;
+}
+
+/**
  * Render a privacy-minimized draft decision memo summary suitable for static issue-wide
  * Jira comments and Rovo Agent responses. Omits candidate/interviewer personal names,
- * raw comment excerpts, and verbatim protected-characteristic quotes while preserving
- * the human-approval guardrail and machine-readable marker.
+ * source-derived role/Confluence JD titles, custom rubric names, raw comment excerpts,
+ * and verbatim protected-characteristic quotes while preserving the human-approval
+ * guardrail and machine-readable marker.
  */
 export function formatMemoAsMarkdown(memo) {
   const readinessLabel =
@@ -696,25 +720,50 @@ export function formatMemoAsMarkdown(memo) {
         ? 'Incomplete Comment History (Truncated)'
         : 'Needs More Evidence Before Final Decision';
 
+  const publicLabelById = new Map();
+  const publicLabelByName = new Map();
+  const isCustomById = new Map();
+  const isCustomByName = new Map();
+  const rows = Array.isArray(memo.evidenceTable) ? memo.evidenceTable : [];
+  for (let idx = 0; idx < rows.length; idx += 1) {
+    const row = rows[idx];
+    const label = publicDraftCompetencyLabel(row, idx);
+    const isCustom = Boolean(row?.isCustom) || String(row?.competencyId || '').startsWith('custom-');
+    if (row?.competencyId) {
+      publicLabelById.set(row.competencyId, label);
+      isCustomById.set(row.competencyId, isCustom);
+    }
+    if (row?.competencyName) {
+      publicLabelByName.set(row.competencyName, label);
+      isCustomByName.set(row.competencyName, isCustom);
+    }
+  }
+
+  const resolvePublicLabel = (item, fallbackIdx = 0) =>
+    (item?.competencyId && publicLabelById.get(item.competencyId)) ||
+    (item?.competencyName && publicLabelByName.get(item.competencyName)) ||
+    publicDraftCompetencyLabel(item, fallbackIdx);
+
   const lines = [
     MEMO_COMMENT_MARKER,
-    `Issue: ${memo.issueKey || 'Jira Issue'}`,
-    `Role: ${memo.roleTitle}`,
+    `Issue: ${memo.issueKey || 'Jira Issue'} — Interview Debrief Draft`,
     `Memo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)`,
     `Evidence Readiness: ${readinessLabel}`,
     `Evidence Version: ${String(memo.evidenceFingerprint || '').slice(0, 16) || 'uncomputed'}`,
     `Summary: ${memo.summaryBanner}`,
     '',
-    '1. Competency Evidence Summary (Minimized — Names & Quotes Omitted):'
+    '1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):'
   ];
 
-  for (const row of memo.evidenceTable) {
+  for (let idx = 0; idx < rows.length; idx += 1) {
+    const row = rows[idx];
     const scoreText = row.scores.length > 0
       ? `avg ${row.averageScore}/4 across ${row.scores.length} panelist(s)`
       : 'MISSING SCORE';
     const evidenceCount = row.observableEvidence?.length || 0;
+    const label = publicDraftCompetencyLabel(row, idx);
     lines.push(
-      `- ${row.competencyName} [${row.status}] — ${scoreText} · ${evidenceCount} observable evidence item(s)`
+      `- ${label} [${row.status}] — ${scoreText} · ${evidenceCount} observable evidence item(s)`
     );
   }
 
@@ -738,18 +787,30 @@ export function formatMemoAsMarkdown(memo) {
   if (memo.missingScores.length === 0 && memo.calibrationGaps.length === 0) {
     lines.push('- All competencies scored with aligned calibration.');
   } else {
-    for (const m of memo.missingScores) {
-      lines.push(`- Missing Score: ${m.competencyName} (${m.reason})`);
+    for (let idx = 0; idx < memo.missingScores.length; idx += 1) {
+      const m = memo.missingScores[idx];
+      lines.push(`- Missing Score: ${resolvePublicLabel(m, idx)} (${m.reason})`);
     }
-    for (const g of memo.calibrationGaps) {
-      lines.push(`- Calibration Gap: ${g.competencyName} — ${g.note}`);
+    for (let idx = 0; idx < memo.calibrationGaps.length; idx += 1) {
+      const g = memo.calibrationGaps[idx];
+      lines.push(`- Calibration Gap: ${resolvePublicLabel(g, idx)} — ${g.note}`);
     }
   }
 
   if (memo.recommendedFollowUpQuestions.length > 0) {
     lines.push('', '5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:');
-    for (const q of memo.recommendedFollowUpQuestions) {
-      lines.push(`- ${q.competencyName} (${q.reason}): ${q.question}`);
+    for (let idx = 0; idx < memo.recommendedFollowUpQuestions.length; idx += 1) {
+      const q = memo.recommendedFollowUpQuestions[idx];
+      const qLabel = resolvePublicLabel(q, idx);
+      const isCustom =
+        Boolean(q?.isCustom) ||
+        (q?.competencyId && isCustomById.get(q.competencyId)) ||
+        (q?.competencyName && isCustomByName.get(q.competencyName));
+      if (isCustom) {
+        lines.push(`- ${qLabel} (${q.reason}): Open the Interview Loop Kit panel to view the role-specific follow-up prompt.`);
+      } else {
+        lines.push(`- ${qLabel} (${q.reason}): ${q.question}`);
+      }
     }
   }
 
@@ -764,8 +825,10 @@ export function formatMemoAsMarkdown(memo) {
 
 /**
  * Evaluate the single shared publication gate for posting a Draft Decision Memo as a
- * static Jira issue comment. Enforces non-outdated kit, fresh analyzed memo, matching
- * reviewed fingerprint (when required), and READY_FOR_HUMAN_DECISION (zero mandatory blockers).
+ * static Jira issue comment. Unconditionally enforces non-outdated kit, prior analyzed
+ * memo freshness (matching live recomputed memo), explicit caller-supplied reviewed
+ * fingerprint matching BOTH prior stored and freshly recomputed memo fingerprints, and
+ * READY_FOR_HUMAN_DECISION (zero mandatory blockers).
  * Advisory vague-judgment coaching notes do NOT block publication once mandatory evidence is complete.
  */
 export function evaluateDraftCommentPublishGate({
@@ -775,7 +838,7 @@ export function evaluateDraftCommentPublishGate({
   kitOutdated = false,
   decisionReadStatus = 'OK',
   expectedMemoFingerprint = '',
-  requireExpectedFingerprint = true
+  reviewedMemoFingerprint = undefined
 } = {}) {
   if (!kit) {
     return {
@@ -812,22 +875,22 @@ export function evaluateDraftCommentPublishGate({
       reason: 'Candidate comments or kit changed since the memo was last analyzed. Re-analyze feedback before posting a draft debrief comment.'
     };
   }
-  const expectedFp = String(expectedMemoFingerprint || '').trim();
-  if (requireExpectedFingerprint) {
-    if (!expectedFp) {
-      return {
-        allowed: false,
-        missingMemoFingerprint: true,
-        reason: 'Missing expectedMemoFingerprint: reload and review the current Draft Decision Memo before posting.'
-      };
-    }
-    if (expectedFp !== memo.evidenceFingerprint) {
-      return {
-        allowed: false,
-        staleMemo: true,
-        reason: 'The memo version you reviewed is out of date. Reload and review the latest Draft Decision Memo before posting.'
-      };
-    }
+  const rawReviewedFp =
+    reviewedMemoFingerprint !== undefined ? reviewedMemoFingerprint : expectedMemoFingerprint;
+  const expectedFp = String(rawReviewedFp || '').trim();
+  if (!expectedFp) {
+    return {
+      allowed: false,
+      missingMemoFingerprint: true,
+      reason: 'Missing reviewedMemoFingerprint: review the current Draft Decision Memo before posting.'
+    };
+  }
+  if (expectedFp !== memoMeta.evidenceFingerprint || expectedFp !== memo.evidenceFingerprint) {
+    return {
+      allowed: false,
+      staleMemo: true,
+      reason: 'The memo version you reviewed is out of date. Reload and review the latest Draft Decision Memo before posting.'
+    };
   }
   if (memo.commentsTruncated || memo.evidenceReadiness === 'INCOMPLETE_COMMENT_HISTORY') {
     return {

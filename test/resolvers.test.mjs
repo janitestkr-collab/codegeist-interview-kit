@@ -74,7 +74,7 @@ test('Rovo/MCP analyze-candidate-feedback groups evidence, flags vague phrases &
     assert.equal(blockedRes.draftCommentBlocked, true);
     assert.equal(env.jiraComments.get('HIRE-1').length, 3);
 
-    // Complete the 4th competency score so mandatory blockers clear -> draft comment now posts cleanly
+    // Complete the 4th competency score so mandatory blockers clear
     env.jiraComments.get('HIRE-1').push({
       id: '30004',
       author: { displayName: 'Elena Ortiz', accountId: 'acct-ortiz' },
@@ -84,10 +84,40 @@ test('Rovo/MCP analyze-candidate-feedback groups evidence, flags vague phrases &
         'Interviewer: Elena Ortiz\nScheduling, Documentation & Detail Accuracy (3/4): Audited 40 patient intake charts weekly and verified insurance eligibility before check-in with zero billing rejects.'
       )
     });
-    const memoRes = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
+    // First analyze-and-post without reviewedMemoFingerprint refreshes memo but MUST NOT post
+    const readyReview = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
+    assert.equal(readyReview.success, true);
+    assert.equal(readyReview.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
+    assert.equal(readyReview.postedCommentId, null, 'Unreviewed analyze-and-post must not post without reviewedMemoFingerprint');
+    assert.equal(readyReview.draftCommentBlocked, true);
+    assert.ok(readyReview.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, 4);
+
+    // Missing or wrong reviewedMemoFingerprint MUST still refuse to post
+    const missingFpPost = await analyzeCandidateFeedbackAction({ issueKey: 'HIRE-1', postDraftComment: true }, ctx);
+    assert.equal(missingFpPost.postedCommentId, null);
+    assert.equal(missingFpPost.draftCommentBlocked, true);
+    assert.ok(missingFpPost.commentPostBlockedReason);
+
+    const wrongFpPost = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: '0'.repeat(64) },
+      ctx
+    );
+    assert.equal(wrongFpPost.postedCommentId, null);
+    assert.equal(wrongFpPost.draftCommentBlocked, true);
+    assert.ok(wrongFpPost.commentPostBlockedReason);
+    assert.equal(env.jiraComments.get('HIRE-1').length, 4);
+
+    // Confirmed call with matching prior-reviewed ready fingerprint posts cleanly
+    const memoRes = await analyzeCandidateFeedbackAction(
+      { issueKey: 'HIRE-1', postDraftComment: true, reviewedMemoFingerprint: readyReview.evidenceFingerprint },
+      ctx
+    );
     assert.equal(memoRes.success, true);
     assert.equal(memoRes.evidenceReadiness, 'READY_FOR_HUMAN_DECISION');
     assert.ok(memoRes.postedCommentId);
+    assert.equal(memoRes.draftCommentBlocked, false);
+    assert.equal(memoRes.commentPostBlockedReason, null);
     assert.equal(env.jiraComments.get('HIRE-1').length, 5);
 
     // Re-running analysis must ignore our own DRAFT comment

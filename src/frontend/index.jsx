@@ -1020,7 +1020,7 @@ const App = () => {
               </Inline>
               <SectionMessage appearance="information" title="Persistence & Privacy Disclosure">
                 <Text>
-                  Posts a static Jira comment visible to all viewers of {issue?.key}. Later comment restrictions or deletions will not retroactively edit posted comments. Candidate name, personal interviewer names, raw excerpts, and bias quotes are omitted.
+                  Posts a static Jira comment visible to all viewers of {issue?.key}. Later comment restrictions or deletions will not retroactively edit posted comments. Candidate name, personal interviewer names, source JD/role titles, custom rubric names, raw excerpts, and bias quotes are omitted.
                 </Text>
               </SectionMessage>
               <Box xcss={subtleBoxStyle}>

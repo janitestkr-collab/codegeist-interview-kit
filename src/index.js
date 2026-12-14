@@ -434,7 +434,12 @@ async function executeBuildInterviewKit({ issueKey, confluencePageId, confluence
  * Shared orchestration for analyzing ALL unrestricted paginated Jira candidate feedback comments
  * and storing ONLY non-PII memo analysis metadata (`memo-meta:<issueKey>`) in KVS.
  */
-async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = false, context }) {
+async function executeAnalyzeCandidateFeedback({
+  issueKey,
+  postDraftComment = false,
+  reviewedMemoFingerprint = '',
+  context
+}) {
   requireAuthenticatedAccountId(context);
   const validKey = validateIssueKey(issueKey);
   const perms = await getUserIssuePermissions(validKey);
@@ -464,9 +469,10 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
 
   const liveSourceContentHash = resolveLiveSourceContentHash(kit, issue, sourceAccess);
 
-  const [commentsData, appCommentIds] = await Promise.all([
+  const [commentsData, appCommentIds, priorMemoMeta] = await Promise.all([
     getJiraIssueCommentsPaginated(issue.key),
-    loadAppCreatedCommentIds(issue.key)
+    loadAppCreatedCommentIds(issue.key),
+    loadDecisionMemoMeta(issue.key)
   ]);
 
   const restrictedCount = commentsData.comments.filter(
@@ -492,18 +498,20 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
   let postedCommentId = null;
   let commentError = null;
   let draftCommentBlocked = false;
+  let commentPostBlockedReason = null;
   if (postDraftComment) {
     const decisionCheck = await loadIssueDecisions(issue.key, { includeHistory: false });
     const draftGate = evaluateDraftCommentPublishGate({
       kit,
       memo,
-      memoMeta: { evidenceFingerprint: memo.evidenceFingerprint },
+      memoMeta: priorMemoMeta,
       kitOutdated,
       decisionReadStatus: decisionCheck.decisionReadStatus,
-      requireExpectedFingerprint: false
+      reviewedMemoFingerprint: String(reviewedMemoFingerprint || '').trim()
     });
     if (!draftGate.allowed) {
       draftCommentBlocked = true;
+      commentPostBlockedReason = draftGate.reason;
       commentError = draftGate.reason;
     } else {
       try {
@@ -523,6 +531,7 @@ async function executeAnalyzeCandidateFeedback({ issueKey, postDraftComment = fa
     issueKey: issue.key,
     postedCommentId,
     draftCommentBlocked,
+    commentPostBlockedReason,
     commentError,
     kitOutdated,
     kitOutdatedWarning: kitOutdated
@@ -748,9 +757,21 @@ export async function analyzeCandidateFeedbackAction(payload, context) {
   try {
     const issueKey = extractIssueKey(payload);
     const postDraftComment = Boolean(payload?.postDraftComment ?? payload?.inputs?.postDraftComment ?? false);
+    const rawReviewedFp =
+      payload?.reviewedMemoFingerprint ??
+      payload?.inputs?.reviewedMemoFingerprint ??
+      payload?.expectedMemoFingerprint ??
+      payload?.inputs?.expectedMemoFingerprint ??
+      '';
+    const reviewedMemoFingerprint = String(rawReviewedFp || '').trim();
 
     console.log('[rovo:analyze-candidate-feedback]', JSON.stringify({ issueKey, postDraftComment }));
-    const result = await executeAnalyzeCandidateFeedback({ issueKey, postDraftComment, context });
+    const result = await executeAnalyzeCandidateFeedback({
+      issueKey,
+      postDraftComment,
+      reviewedMemoFingerprint,
+      context
+    });
     const view = await loadDecisionViewForIssue(result.issueKey);
     if (view.sourceAccessDenied) {
       return { success: false, sourceAccessDenied: true, error: view.error };
@@ -774,6 +795,7 @@ export async function analyzeCandidateFeedbackAction(payload, context) {
       recommendedFollowUpQuestions: result.memo.recommendedFollowUpQuestions,
       postedCommentId: result.postedCommentId,
       draftCommentBlocked: Boolean(result.draftCommentBlocked),
+      commentPostBlockedReason: result.commentPostBlockedReason || null,
       commentError: result.commentError || null,
       humanApproval: approval || null,
       approvalIsCurrent,
@@ -1032,9 +1054,12 @@ export const panelResolvers = {
   async analyzeFeedback({ payload, context }) {
     try {
       const issueKey = context?.extension?.issue?.key;
+      const rawReviewedFp =
+        payload?.reviewedMemoFingerprint ?? payload?.expectedMemoFingerprint ?? '';
       return await executeAnalyzeCandidateFeedback({
         issueKey,
         postDraftComment: Boolean(payload?.postDraftComment),
+        reviewedMemoFingerprint: String(rawReviewedFp || '').trim(),
         context
       });
     } catch (error) {
@@ -1100,8 +1125,8 @@ export const panelResolvers = {
         memoMeta,
         kitOutdated: view.kitOutdated,
         decisionReadStatus: view.decisionReadStatus,
-        expectedMemoFingerprint: payload?.expectedMemoFingerprint || '',
-        requireExpectedFingerprint: true
+        expectedMemoFingerprint:
+          payload?.expectedMemoFingerprint ?? payload?.reviewedMemoFingerprint ?? ''
       });
       if (!gate.allowed) {
         return {
