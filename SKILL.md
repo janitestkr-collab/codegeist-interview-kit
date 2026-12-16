@@ -15,7 +15,8 @@ Use this skill with any MCP-compatible agent (Rovo Studio, Claude Desktop, Curso
    - **Persistence:** Stores the structured kit inside Atlassian Forge storage (`@forge/kvs`); no Jira issue property is written.
 
 2. **`analyze-candidate-feedback`** (`UPDATE`)
-   - **Inputs:** `issueKey` (required), optional `postDraftComment` (boolean, default `false`).
+   - **Inputs:** `issueKey` (required), optional `postDraftComment` (boolean, default `false`) and `reviewedMemoFingerprint` (string, required to post).
+   - **Posting:** Show the draft first. Only after explicit human confirmation, send `postDraftComment: true` with the reviewed draft’s `evidenceFingerprint` as `reviewedMemoFingerprint`. A blocked post can still return draft text. Never substitute a newer fingerprint without another review.
    - **When to call:** After interviewers leave feedback comments on a Jira candidate issue, to group concrete observable evidence by competency, flag vague subjective impressions (*"seemed nice"*, *"good energy"*, *"natural fit"*), flag missing scores and 2+ point calibration splits, detect protected-characteristic bias mentions, and draft a decision memo (`DRAFT_PENDING_HUMAN_APPROVAL`).
 
 3. **`get-interview-kit`** (`GET`)

@@ -68,6 +68,11 @@ modules:
            - vague judgements with no observable evidence (with coaching prompts),
            - missing competency scores and calibration disagreements,
            - any protected-characteristic bias risk flags.
+           First return the draft and its evidenceFingerprint for human review.
+           Only after the person explicitly confirms posting this exact draft,
+           call Analyze again with postDraftComment true and that same
+           reviewedMemoFingerprint. Never retry a blocked post with a new
+           fingerprint without fresh human review.
         4. NEVER make or recommend an automated hire/no-hire decision. Always
         state that the
            decision memo is a DRAFT requiring explicit human hiring-manager review and approval.
@@ -144,8 +149,16 @@ modules:
           title: Post Draft Comment
           type: boolean
           required: false
-          description: If true, also posts the clearly marked DRAFT decision memo as a
-            Jira comment.
+          description: Defaults to false. Only request true after human confirmation.
+            Requires a matching reviewedMemoFingerprint, current kit, complete ready
+            evidence and permission to post. A blocked request posts no comment.
+        reviewedMemoFingerprint:
+          title: Reviewed Draft Fingerprint
+          type: string
+          required: false
+          description: For posting only, pass the evidenceFingerprint from the exact
+            draft the human reviewed. It must match both the previous analysis and
+            the current evidence. Never infer or refresh it automatically.
 
     - key: get-interview-kit
       name: Get Interview Kit and Memo Status

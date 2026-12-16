@@ -756,14 +756,10 @@ export async function buildInterviewKitAction(payload, context) {
 export async function analyzeCandidateFeedbackAction(payload, context) {
   try {
     const issueKey = extractIssueKey(payload);
-    const postDraftComment = Boolean(payload?.postDraftComment ?? payload?.inputs?.postDraftComment ?? false);
-    const rawReviewedFp =
-      payload?.reviewedMemoFingerprint ??
-      payload?.inputs?.reviewedMemoFingerprint ??
-      payload?.expectedMemoFingerprint ??
-      payload?.inputs?.expectedMemoFingerprint ??
-      '';
-    const reviewedMemoFingerprint = String(rawReviewedFp || '').trim();
+    // Only the declared action inputs can request publication. Never coerce strings or arrays.
+    const postDraftComment = (payload?.postDraftComment ?? payload?.inputs?.postDraftComment) === true;
+    const rawReviewedFp = payload?.reviewedMemoFingerprint ?? payload?.inputs?.reviewedMemoFingerprint;
+    const reviewedMemoFingerprint = typeof rawReviewedFp === 'string' ? rawReviewedFp.trim() : '';
 
     console.log('[rovo:analyze-candidate-feedback]', JSON.stringify({ issueKey, postDraftComment }));
     const result = await executeAnalyzeCandidateFeedback({

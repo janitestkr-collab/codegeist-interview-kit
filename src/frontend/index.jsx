@@ -1452,9 +1452,10 @@ const App = () => {
                           Keep every interview focused strictly on job-relevant competencies and published schedule requirements. Avoid these legally risky questions:
                         </Text>
                         <DynamicTable
+                          isFixedSize
                           head={{
                             cells: [
-                              { key: 'cat', content: 'Protected Area' },
+                              { key: 'cat', content: 'Protected Area', width: 26 },
                               { key: 'avoid', content: 'Do NOT Ask' },
                               { key: 'safe', content: 'Ask This Instead' }
                             ]

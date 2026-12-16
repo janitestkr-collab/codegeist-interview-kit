@@ -7,6 +7,11 @@
  * Contains zero real personal data.
  */
 
+export function demoSeedSummary(spaceId) {
+  const id = String(spaceId || '').trim();
+  return id && id !== '__jira_only__' ? '3 Jira candidates + 1 Confluence JD' : '3 Jira candidates';
+}
+
 export const DEMO_DATASET = {
   confluencePage: {
     title: 'Job Description: Clinic Operations & Family Care Coordinator (Oakridge Pediatric Clinic)',

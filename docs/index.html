@@ -3,11 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Interview Loop Kit — Decisions stay bound to the evidence they saw</title>
+<title>Interview Loop Kit | Evidence-bound hiring decisions</title>
 <meta name="description" content="Atlassian Forge app for Jira and Confluence that builds competency-anchored interview kits, audits live feedback for missing scores and calibration splits, and flags prior decisions for re-review when evidence changes.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171717'/%3E%3Cpath d='M9 16.5L14 21.5L23.5 11' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
 <style>
+/* Hallmark · genre: modern-minimal · posture: restrained · signature: version-bound draft comparison */
 :root {
+  --ink-hover: #2e2e2e;
+  --hold: #737373;
+  --shadow-image: 0 1px 2px rgba(0, 0, 0, 0.03);
   --canvas: #ffffff;
   --canvas-soft: #fafafa;
   --canvas-soft-2: #f5f5f5;
@@ -150,8 +154,7 @@ p {
   position: sticky;
   top: 0;
   z-index: 20;
-  background-color: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(8px);
+  background-color: var(--canvas);
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -219,8 +222,8 @@ p {
 }
 
 .btn-primary:hover {
-  background-color: #2e2e2e;
-  border-color: #2e2e2e;
+  background-color: var(--ink-hover);
+  border-color: var(--ink-hover);
 }
 
 .btn-primary:active {
@@ -422,7 +425,7 @@ p {
 }
 
 .status-hold .status-dot {
-  background-color: #737373;
+  background-color: var(--hold);
 }
 
 .status-rereview {
@@ -687,14 +690,6 @@ p {
   margin-bottom: 40px;
 }
 
-.section-eyebrow {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--ink-muted);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .section-head h2 {
   font-size: clamp(1.65rem, 2.8vw, 2.15rem);
   line-height: 1.18;
@@ -847,7 +842,7 @@ p {
   cursor: zoom-in;
   overflow: hidden;
   text-align: start;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  box-shadow: var(--shadow-image);
   transition: border-color 160ms var(--ease);
 }
 
@@ -992,11 +987,8 @@ p {
 .parity-table caption {
   text-align: start;
   padding: 14px 20px;
-  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--ink-muted);
   background-color: var(--canvas-soft);
   border-bottom: 1px solid var(--hairline);
@@ -1007,11 +999,8 @@ p {
   padding: 12px 20px;
   background-color: var(--canvas-soft);
   color: var(--ink-muted);
-  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -1416,7 +1405,7 @@ p {
   }
 
   .lightbox-dialog {
-    width: calc(100vw - 16px);
+    width: calc(100% - 16px);
     max-width: none;
     max-height: 92dvh;
   }
@@ -1503,6 +1492,97 @@ p {
     transform: none;
   }
 }
+/* Interactive hiring loop */
+#sandbox { padding-block: clamp(32px, 5vw, 64px); }
+#sandbox .section-head { max-width: none; margin-bottom: 24px; }
+.loop {
+  border: 1px solid var(--hairline-mid);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-stage);
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.loop :is(button, summary, textarea) { font: inherit; }
+.loop :is(button, summary) { cursor: pointer; }
+.loop button:disabled { cursor: default; color: var(--ink-muted); background: var(--canvas-soft-2); border-color: var(--hairline); }
+.loop button { min-height: 40px; white-space: normal; }
+.loop :is(h3, p, dl, dd) { margin: 0; }
+.loop h3 { font-size: 18px; letter-spacing: -0.025em; font-weight: 600; }
+.loop-toolbar, .loop-row, .loop-status { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.loop-toolbar { border-bottom: 1px solid var(--hairline); padding-inline: 24px; }
+.loop-people { display: flex; align-items: stretch; gap: 24px; }
+.loop-toolbar button {
+  padding: 12px 0; color: var(--ink-muted); border: 0; background: none;
+  font-weight: 500; border-bottom: 2px solid transparent;
+}
+.loop-toolbar button:hover, .loop summary:hover { color: var(--ink); }
+.loop-toolbar [aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.loop-grid, .loop-question { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.loop-grid > div, .loop-question { padding: 24px 28px; }
+.loop-memo { border-inline-start: 1px solid var(--hairline); background: var(--canvas-soft); }
+.loop .mono, .loop .loop-note { font-size: 13px; color: var(--ink-muted); }
+.loop .loop-note { line-height: 1.5; }
+.loop .loop-example { margin: 16px 0; color: var(--ink-body); min-height: 3.1em; }
+.loop-example strong { display: block; color: var(--ink); font-weight: 600; }
+.loop-toggle { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.loop-toggle input { margin: 0; width: 17px; height: 17px; accent-color: var(--ink); }
+.loop [hidden] { display: none; }
+.loop-scale { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hairline); }
+.loop-scale ol {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; margin: 12px 0 0;
+  list-style: none; gap: 4px; text-align: center; font-family: var(--font-mono);
+}
+.loop-scale li { background: var(--canvas-soft-2); color: var(--ink-muted); border-radius: 3px; padding: 4px; }
+.loop-scale li.scored { background: var(--ink); color: var(--on-ink); }
+.loop-status { margin: 16px 0; justify-content: flex-start; gap: 12px; }
+.loop-status svg { flex: none; }
+.loop-status strong { display: block; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
+.loop-status[data-stale="true"] strong { color: var(--amber-ink); }
+.loop dl { margin-bottom: 16px; }
+.loop dl div { display: flex; justify-content: space-between; border-top: 1px solid var(--hairline); padding-block: 8px; }
+.loop dt { color: var(--ink-body); }
+.loop dd { font-family: var(--font-mono); font-size: 13px; }
+.loop del { color: var(--ink-muted); margin-right: 12px; }
+.loop ins { color: var(--ink); font-weight: 600; text-decoration: none; }
+.loop details { border-top: 1px solid var(--hairline); }
+.loop summary { padding: 12px 28px; color: var(--ink-body); }
+.loop pre {
+  margin: 0; padding: 0 28px 20px; white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--ink-body); font-family: var(--font-mono); font-size: 13px;
+}
+.loop pre :is(del, ins) { display: block; margin: 0; }
+.loop pre ins { background-color: var(--canvas-soft-2); }
+.loop-question { border-top: 1px solid var(--hairline); align-items: start; gap: 56px; }
+.loop-question textarea {
+  width: 100%; display: block; resize: vertical; border-radius: var(--radius-sm); padding: 12px 12px;
+  border: 1px solid var(--hairline-strong); margin-block: 8px 4px; color: var(--ink); background: var(--canvas); font-size: 16px;
+}
+.loop-question p { color: var(--ink-body); margin-top: 8px; }
+.loop .loop-link { text-decoration: underline; text-underline-offset: 3px; padding: 0; color: var(--ink); background: none; border: 0; font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) {
+  .loop-scale li { transition: color 140ms var(--ease), background-color 140ms var(--ease); }
+  .loop dd ins { display: inline-block; animation: score-in 220ms var(--ease); }
+  @keyframes score-in { from { opacity: 0.5; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+}
+@media (max-width: 767px) {
+  .loop-grid, .loop-question { grid-template-columns: minmax(0, 1fr); }
+  .loop-grid > div, .loop-question { padding: 16px; }
+  .loop-memo { border-inline-start: 0; border-top: 1px solid var(--hairline); }
+  .loop-question { gap: 12px; }
+  .loop-people { gap: 12px; }
+  .loop-toolbar { padding-inline: 12px; font-size: 13px; }
+  .loop-toolbar button { flex: 0 1 auto; line-height: 1.3; }
+  .loop-toolbar > button { flex: none; }
+  .loop .loop-example { margin-block: 12px; min-height: 0; }
+  .loop-scale { margin-top: 16px; padding-top: 12px; }
+  .loop .mono { font-size: 12px; }
+  .loop summary, .loop pre { padding-inline: 16px; }
+  .hero-actions [href="#sandbox"] { flex-basis: 100%; }
+  .hero-actions { gap: 8px; }
+  .hero-actions .btn-secondary { padding-inline: 12px; }
+}
 </style>
 </head>
 <body>
@@ -1512,7 +1592,7 @@ p {
     <nav class="nav-links" aria-label="Primary navigation">
       <a href="#walkthrough">Walkthrough</a>
       <a href="#decision-model">Decision Model</a>
-      <a href="#verification">83/83 Tests</a>
+      <a href="#verification">Tests</a>
       <a href="https://github.com/janitestkr-collab/codegeist-interview-kit" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </div>
@@ -1525,7 +1605,8 @@ p {
         <h1 id="hero-heading">Decisions stay bound to the evidence they saw.</h1>
         <p class="hero-subtitle">When a missing Jira interview score arrives after a Hold, Interview Loop Kit preserves the prior decision and flags it for re-review.</p>
         <div class="hero-actions">
-          <a class="btn-primary" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Jira &amp; Confluence</a>
+          <a class="btn-primary" href="#sandbox">Try the 10-second loop</a>
+          <a class="btn-secondary" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Jira &amp; Confluence</a>
           <a class="btn-secondary" href="https://youtu.be/9U8k0OHRqRk" target="_blank" rel="noopener">Watch 2:59 Demo</a>
         </div>
       </div>
@@ -1555,7 +1636,7 @@ p {
               <p class="pane-title">1 Missing Competency Score</p>
               <span class="status-pill status-hold">
                 <span class="status-dot" aria-hidden="true"></span>
-                <span>HOLD &mdash; Gather Missing Evidence</span>
+                <span>Hold for missing evidence</span>
               </span>
 
               <div class="checklist-card" aria-label="Before competency checklist, 3 of 4 scored">
@@ -1601,7 +1682,7 @@ p {
                 </ul>
               </div>
 
-              <p class="pane-hash">Illustrative SHA-256 fp: 8a3f...c19</p>
+              <p class="pane-hash">Illustrative SHA-256 · 8a3f…c19</p>
             </div>
 
             <div class="stage-trigger">
@@ -1619,7 +1700,7 @@ p {
               <p class="pane-title">0 Missing Scores</p>
               <span class="status-pill status-rereview">
                 <span class="status-dot" aria-hidden="true"></span>
-                <span>RE-REVIEW REQUIRED</span>
+                <span>Re-review required</span>
               </span>
               <p class="preserved-note">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -1674,7 +1755,7 @@ p {
                 </ul>
               </div>
 
-              <p class="pane-hash">Illustrative SHA-256 fp: 4e91...b02</p>
+              <p class="pane-hash">Illustrative SHA-256 · 4e91…b02</p>
             </div>
           </div>
           <p id="flip-live-status" class="sr-only" aria-live="polite"></p>
@@ -1685,14 +1766,73 @@ p {
 
   <div class="trust-strip" role="note" aria-label="Runtime specifications">
     <div class="container">
-      <p class="trust-strip-text">Runs on Atlassian eligible &middot; Forge nodejs24.x &middot; 0 External APIs &middot; 83/83 Offline Tests</p>
+      <p class="trust-strip-text">Runs on Atlassian eligible. Built on Forge with Node 24 and zero external APIs.</p>
     </div>
   </div>
+
+  <section id="sandbox" class="section-band" aria-labelledby="sandbox-heading">
+    <div class="container">
+      <div class="section-head">
+        <h2 id="sandbox-heading">A hiring loop in 10 seconds.</h2>
+        <p>Add the missing score, then split the panel. Watch the draft lock again.</p>
+      </div>
+      <noscript>Enable JavaScript to try the sandbox or explore the screenshots below.</noscript>
+      <div class="loop" id="loop" hidden>
+        <div class="loop-toolbar">
+          <div class="loop-people" id="loop-people" role="group" aria-label="Fictional candidates"></div>
+          <button type="button" id="loop-reset">Reset</button>
+        </div>
+        <div class="loop-grid">
+          <div>
+            <div class="loop-row"><h3>Interview evidence</h3><span id="loop-key" class="mono"></span></div>
+            <p class="loop-example"><strong id="loop-skill"></strong><span id="loop-example"></span></p>
+            <button type="button" id="loop-score" class="btn-primary">Add missing score · 3/4</button>
+            <div class="loop-scale">
+              <div class="loop-row"><strong>Safety scores</strong><span id="loop-spread" class="mono"></span></div>
+              <ol aria-hidden="true"><li>1</li><li>2</li><li>3</li><li>4</li></ol>
+              <label class="loop-toggle"><input type="checkbox" id="loop-split">Split the panel by 2 points</label>
+              <label class="loop-toggle" id="loop-correct-row" hidden><input type="checkbox" id="loop-correct">Replace the family remark with confirmed availability</label>
+            </div>
+          </div>
+          <div class="loop-memo">
+            <div class="loop-row"><h3>Decision Memo</h3><span class="mono" id="loop-version"></span></div>
+            <div class="loop-status" id="loop-status" role="status" aria-atomic="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <rect x="4" y="10" width="16" height="12" rx="3"/><path id="loop-shackle" d="M7 10V7a5 5 0 0 1 10 0v3"/><path d="M12 15v2"/>
+              </svg>
+              <div><strong id="loop-gate"></strong><span id="loop-reason" class="loop-note"></span></div>
+            </div>
+            <dl>
+              <div><dt>Competencies scored</dt><dd id="loop-count"></dd></div>
+              <div><dt>Calibration gaps (Δ ≥ 2)</dt><dd id="loop-gaps"></dd></div>
+              <div><dt>High-risk flags</dt><dd id="loop-flags"></dd></div>
+              <div><dt>Advisory notes</dt><dd id="loop-advisory"></dd></div>
+            </dl>
+            <button id="loop-review" type="button" class="btn-secondary" disabled>Mark this draft reviewed</button>
+          </div>
+        </div>
+        <details id="loop-details">
+          <summary id="loop-summary">View redacted draft</summary>
+          <pre id="loop-diff"></pre>
+        </details>
+        <div class="loop-question">
+          <div>
+            <h3><label for="loop-question">Check an interview question</label></h3>
+            <textarea id="loop-question" rows="2" maxlength="300" spellcheck="false" autocomplete="off">Are you planning to start a family?</textarea>
+            <p class="loop-note">Fictional examples only. Nothing is saved or sent.</p>
+          </div>
+          <div>
+            <div role="status" aria-atomic="true"><strong id="loop-warning"></strong><p id="loop-alternative"></p></div>
+            <button class="loop-link" id="loop-rewrite" type="button">Use this rewrite</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <section id="walkthrough" class="section-band" aria-labelledby="walkthrough-heading">
     <div class="container">
       <div class="section-head">
-        <span class="section-eyebrow">01 &middot; Production 3.1.0 Screens</span>
         <h2 id="walkthrough-heading">14 production screenshots.</h2>
         <p>Live Production 3.1.0 captures (1440&times;900) across Jira and Confluence, including the 4-tab Overview / Interview Kit / Feedback / Decision Memo UI. Click any frame to zoom.</p>
       </div>
@@ -1827,7 +1967,6 @@ p {
   <section id="architecture" class="section-band" aria-labelledby="arch-heading">
     <div class="container">
       <div class="section-head">
-        <span class="section-eyebrow">02 &middot; Zero-Egress Architecture</span>
         <h2 id="arch-heading">Runs on Atlassian eligible architecture.</h2>
         <p>Forge nodejs24.x, seven minimal scopes, and zero third-party network egress.</p>
       </div>
@@ -1948,7 +2087,7 @@ p {
         </div>
         <div class="spec-cell">
           <h3>Optional Rovo &amp; MCP</h3>
-          <p>Build, Analyze, and read-only Get actions; zero automated approval tools. Jira panel UI enforces explicit confirmation of the reviewed fingerprint; the backend analyze handler posts only when <span class="code-inline">postDraftComment:true</span> receives a matching reviewed fingerprint (omitted by declared <span class="code-inline">manifest.yml</span> Rovo inputs, which return <span class="code-inline">postedCommentId:null</span>; handler tests verify the gate directly).</p>
+          <p>Build a kit, analyze feedback or read the current status. The Jira panel asks for explicit confirmation. In this source revision, Analyze takes a reviewed fingerprint for posting a draft. Neither route automates hiring decisions.</p>
         </div>
       </div>
     </div>
@@ -1957,7 +2096,6 @@ p {
   <section id="decision-model" class="section-band" aria-labelledby="state-heading">
     <div class="container">
       <div class="section-head">
-        <span class="section-eyebrow">03 &middot; Shared State Contract</span>
         <h2 id="state-heading">One decision model.</h2>
         <p>Shared <span class="code-inline">readCurrentDecisionView()</span> binds Issue Panel, Hiring Loop Hub, Rovo/MCP actions, and newly published Confluence briefs to the exact same append-only log.</p>
       </div>
@@ -2023,11 +2161,11 @@ p {
 
             <rect x="326" y="220" width="276" height="70" rx="8" class="svg-node-dashed"/>
             <text x="464" y="250" class="svg-title-txt" text-anchor="middle">Write Outcome: Rejected</text>
-            <text x="464" y="270" class="svg-sub-txt" text-anchor="middle">No write &middot; identical retry replays OK</text>
+            <text x="464" y="270" class="svg-sub-txt" text-anchor="middle">No write. Identical retries replay success.</text>
 
             <rect x="686" y="220" width="228" height="70" rx="8" class="svg-node-box"/>
             <text x="800" y="250" class="svg-title-txt" text-anchor="middle">UNAVAILABLE</text>
-            <text x="800" y="270" class="svg-sub-txt" text-anchor="middle">Read state &middot; blocks write &amp; brief</text>
+            <text x="800" y="270" class="svg-sub-txt" text-anchor="middle">Blocks writes and briefs</text>
 
             <line x1="24" y1="314" x2="936" y2="314" class="svg-rule"/>
             <text x="24" y="338" class="svg-legend-txt">4 read states: NONE, CURRENT, STALE, UNAVAILABLE. Rejected is a write outcome only (identical retry replays success).</text>
@@ -2041,9 +2179,8 @@ p {
   <section id="verification" class="section-band" aria-labelledby="verify-heading">
     <div class="container">
       <div class="section-head">
-        <span class="section-eyebrow">04 &middot; Verification &amp; Scope Parity</span>
         <h2 id="verify-heading">Verified boundaries.</h2>
-        <p>83/83 automated offline tests pass in Node 24 (30 audit scenarios + 34 resolver tests + 13 domain engine tests + 6 draft publishing and redaction tests), with 0 lint errors or warnings.</p>
+        <p>88 offline tests in Node 24 cover the source revision, including all 16 sandbox scenarios. Production screenshots reflect the installed version.</p>
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="parity-table-caption" class="table-wrapper">
@@ -2064,23 +2201,23 @@ p {
             </tr>
             <tr>
               <th scope="row">Automated Tests</th>
-              <td data-label="Verified">83/83 offline tests (30 audit + 34 resolver / 32-case concurrency matrix + 13 engine + 6 draft publishing and redaction tests).</td>
+              <td data-label="Verified">88 tests (30 audit, 34 resolver, 13 engine, 6 publishing and redaction, 5 workflow and sandbox).</td>
               <td data-label="Boundary">Concurrency and KVS outage paths verified against offline in-memory mocks.</td>
             </tr>
             <tr>
               <th scope="row">Storage &amp; Privacy</th>
-              <td data-label="Verified">Append-only KVS log (<span class="code-inline">FAIL_IF_EXISTS</span>), live quotes, email redaction, cross-audience draft redaction, Project Admin Privacy Cleanup (<span class="code-inline">ERASED_USER</span>).</td>
-              <td data-label="Boundary">Zero Jira entity property writes since development release v3.2.0; storage outage fails closed (<span class="code-inline">UNAVAILABLE</span> / <span class="code-inline">FAILED_UNAVAILABLE</span>).</td>
+              <td data-label="Verified">The append-only log rejects overwrites. Public drafts omit names and quotes. Project admins can erase user references.</td>
+              <td data-label="Boundary">Since development release v3.2.0, no Jira entity properties are written. A storage outage blocks writes and cleanup.</td>
             </tr>
             <tr>
               <th scope="row">Scale Limits</th>
               <td data-label="Verified">Hiring Loop Hub and Privacy Cleanup scan latest 50 visible Jira issues; comment pagination caps at 500 comments.</td>
-              <td data-label="Boundary">Comment truncation blocks <span class="code-inline">PROCEED_TO_OFFER</span>; Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots.</td>
+              <td data-label="Boundary">Comment truncation blocks <code class="code-inline">PROCEED_TO_OFFER</code>; Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots.</td>
             </tr>
             <tr>
               <th scope="row">Rovo / MCP</th>
               <td data-label="Verified"><span class="code-inline">build-interview-kit</span> (CREATE), <span class="code-inline">analyze-candidate-feedback</span> (UPDATE), <span class="code-inline">get-interview-kit</span> (GET).</td>
-              <td data-label="Boundary">0 automated approval tools; Jira panel UI enforces explicit confirmation of the reviewed fingerprint, and the backend analyze handler posts only when <span class="code-inline">postDraftComment:true</span> receives a matching reviewed fingerprint (omitted by declared <span class="code-inline">manifest.yml</span> Rovo inputs, which return <span class="code-inline">postedCommentId:null</span>, while handler tests verify the gate directly).</td>
+              <td data-label="Boundary">Analyze returns a draft. After human confirmation, request <span class="code-inline">postDraftComment: true</span> with <span class="code-inline">reviewedMemoFingerprint</span> matching both the previous analysis and the live, ready evidence.</td>
             </tr>
           </tbody>
         </table>
@@ -2091,8 +2228,7 @@ p {
   <section id="quickstart" class="section-band" aria-labelledby="quickstart-heading">
     <div class="container">
       <div class="section-head">
-        <span class="section-eyebrow">05 &middot; 60-Second Judge Quickstart</span>
-        <h2 id="quickstart-heading">Try on your site.</h2>
+        <h2 id="quickstart-heading">Try the 60-second demo on your site.</h2>
         <p>Install Production 3.1.0 on both Jira and Confluence on the same Cloud site. No CLI and no Rovo required.</p>
       </div>
 
@@ -2109,16 +2245,16 @@ p {
             <span class="step-num">02</span>
             <div class="step-body">
               <strong>Optional: Rovo Read-Only Check (<span class="code-inline">get-interview-kit</span>, before Step 3)</strong>
-              <p>On a Rovo-enabled site, run this Get-only prompt in a fresh <strong>Interview Kit Builder</strong> chat using Priya&apos;s real Jira issue key (<span class="code-inline">issueKey</span> is required; skip if Rovo is unavailable or prompts for billing):</p>
+              <p>On a Rovo-enabled site, run this Get-only prompt in a fresh <strong>Interview Kit Builder</strong> chat using Priya’s real Jira issue key (<span class="code-inline">issueKey</span> is required; skip if Rovo is unavailable or prompts for billing):</p>
               <div class="snippet-box">Use only get-interview-kit for [PRIYA-ISSUE-KEY]. Report the missing score count, vague note count and human decision status. Do not build, update, post, approve or recommend a hiring outcome.</div>
-              <p>Expected resolver state before Step 3: <span class="mono">1</span> missing score, <span class="mono">2</span> vague notes, <span class="code-inline">DRAFT_PENDING_HUMAN_APPROVAL</span>. Re-running after Step 3 flips to <span class="mono">0</span> missing scores, <span class="mono">2</span> vague notes, <span class="code-inline">STALE_REQUIRES_REREVIEW_PRIOR_HOLD_MORE_EVIDENCE</span>.</p>
+              <p>Expected resolver state before Step 3: <span class="mono">1</span> missing score, <span class="mono">2</span> vague notes, <code class="code-inline">DRAFT_PENDING_HUMAN_APPROVAL</code>. Re-running after Step 3 flips to <span class="mono">0</span> missing scores, <span class="mono">2</span> vague notes, <code class="code-inline">STALE_REQUIRES_REREVIEW_PRIOR_HOLD_MORE_EVIDENCE</code>.</p>
             </div>
           </li>
           <li class="step-item">
             <span class="step-num">03</span>
             <div class="step-body">
               <strong>Trigger Live Re-Review Required</strong>
-              <p>Open <strong>Priya Nair &rarr; Decision Memo</strong> tab (4-tab UI: Overview / Interview Kit / Feedback / Decision Memo), choose <strong>Hold &mdash; Gather Missing Evidence</strong>, enter a &ge;10-character evidence rationale such as <span class="code-inline">Verify scheduling evidence before a decision.</span>, and click <strong>Approve &amp; Record Human Decision</strong>. Then add this single unrestricted Jira comment and reload both the Issue Panel and Hiring Loop Hub:</p>
+              <p>Open Priya Nair’s <strong>Decision Memo</strong> tab and choose <strong>Hold</strong> to gather missing evidence. Enter a rationale of at least 10 characters such as <span class="code-inline">Verify scheduling evidence before a decision.</span> Click <strong>Approve &amp; Record Human Decision</strong>. Add this unrestricted Jira comment, then reload the Issue Panel and Hiring Loop Hub.</p>
               <div class="snippet-box">Scheduling, Documentation &amp; Detail Accuracy (3/4): Rebuilt the appointment list and corrected two double bookings.</div>
             </div>
           </li>
@@ -2126,15 +2262,15 @@ p {
 
         <aside class="install-panel" aria-label="Install and links">
           <h3>Atlassian Forge &middot; Prod 3.1.0</h3>
-          <p>Production 3.1.0, Runs on Atlassian eligible. Forge nodejs24.x, 7 scopes, 0 external APIs, 83/83 offline tests.</p>
+          <p>Production 3.1.0, Runs on Atlassian eligible. Forge nodejs24.x, 7 scopes, 0 external APIs.</p>
           <div class="install-actions">
             <a class="btn-primary" href="https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&amp;product=jira&amp;product=confluence" target="_blank" rel="noopener">Install on Jira &amp; Confluence</a>
             <a class="btn-secondary" href="https://youtu.be/9U8k0OHRqRk" target="_blank" rel="noopener">Watch 2:59 Demo</a>
           </div>
           <div class="install-links">
-            <a href="https://devpost.com/software/interview-loop-kit" target="_blank" rel="noopener">Devpost &rarr;</a>
-            <a href="https://github.com/janitestkr-collab/codegeist-interview-kit" target="_blank" rel="noopener">GitHub &rarr;</a>
-            <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/docs/DECISION_MODEL.md" target="_blank" rel="noopener">Decision Model &rarr;</a>
+            <a href="https://devpost.com/software/interview-loop-kit" target="_blank" rel="noopener">Devpost</a>
+            <a href="https://github.com/janitestkr-collab/codegeist-interview-kit" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/docs/DECISION_MODEL.md" target="_blank" rel="noopener">Decision Model</a>
           </div>
         </aside>
       </div>
@@ -2164,16 +2300,178 @@ p {
         <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/docs/DECISION_MODEL.md" target="_blank" rel="noopener">Decision Model</a>
         <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
         <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/SKILL.md" target="_blank" rel="noopener">MCP Skill</a>
-        <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/README.md" target="_blank" rel="noopener">README</a>
+        <a href="https://github.com/janitestkr-collab/codegeist-interview-kit/blob/main/README.md" target="_blank" rel="noopener">Project guide</a>
       </div>
     </div>
     <div class="footer-disclosures">
-      <p><strong>Scope:</strong> Hub and Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 (truncation blocks <span class="mono">PROCEED_TO_OFFER</span>); concurrency and outage paths are verified against offline mocks; published Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots; optional Rovo/MCP depends on site plan/credits, exposes 0 approval tools, and omits the reviewed fingerprint in declared <span class="mono">manifest.yml</span> inputs (returning <span class="mono">postedCommentId:null</span>; handler tests verify the gate directly).</p>
+      <p><strong>Scope:</strong> Hub and Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 (an incomplete history blocks offers); concurrency and outage paths are verified against offline mocks; published Confluence briefs and fingerprint-gated Jira draft comments stay point-in-time snapshots; optional Rovo/MCP depends on site plan/credits, exposes no approval tools, and requires a separate human review before posting a draft. A blocked post can return draft text with a null comment ID.</p>
       <p><strong>AI &amp; Media Disclosure:</strong> MIT License. Planned, coded, tested, and documented largely with AI agents (Anthropic Claude, Google Gemini, OpenAI Codex); runtime core makes zero external LLM calls. All demo candidates and panels are 100% fictional (<span class="mono">docs/screens/</span> contains 14 live Production 3.1.0 captures at 1440&times;900). The 2:59 edited walkthrough (<span class="mono">demo-v6.mp4</span> + <span class="mono">demo-v6.en.srt</span>) uses offline Kokoro-82M (Apache-2.0) via <span class="mono">kokoro-onnx</span> (MIT).</p>
     </div>
   </div>
 </footer>
 
+<!-- Generated by node scripts/build-sandbox.mjs -->
+<script id="sandbox-data" type="application/json">{"candidates":[{"name":"Priya Nair","issueKey":"HIRE-1","missing":"Scheduling, Documentation & Detail Accuracy","addition":"Rebuilt the appointment list and corrected two double bookings.","initial":0,"versions":[{"scores":[4],"missing":1,"gaps":0,"flags":0,"advisory":2,"ready":false,"version":"291e919ca8408dd0","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-1 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 291e919ca8408dd0\nSummary: 3 of 4 competencies scored across 3 interviewer(s); 3 observable evidence item(s); 2 advisory vague judgment flag(s); 1 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 4/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 2 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Scheduling, Documentation & Detail Accuracy (No 1-4 rubric score recorded yet across 3 feedback comment(s).)\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Scheduling, Documentation & Detail Accuracy (Not yet scored): Describe a shift where multiple urgent tasks hit at once—such as check-ins, phone calls, schedule changes, and required logs. How did you decide what to handle first?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[4],"missing":0,"gaps":0,"flags":0,"advisory":2,"ready":true,"version":"c920587c21fde5d8","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-1 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Ready for Human Decision\nEvidence Version: c920587c21fde5d8\nSummary: 4 of 4 competencies scored across 3 interviewer(s); 4 observable evidence item(s); 2 advisory vague judgment flag(s); 0 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 4/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 2 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- All competencies scored with aligned calibration.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[4,2],"missing":1,"gaps":1,"flags":0,"advisory":2,"ready":false,"version":"e3de56868a747cbf","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-1 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: e3de56868a747cbf\nSummary: 3 of 4 competencies scored across 3 interviewer(s); 3 observable evidence item(s); 2 advisory vague judgment flag(s); 1 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 3/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 2 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Scheduling, Documentation & Detail Accuracy (No 1-4 rubric score recorded yet across 4 feedback comment(s).)\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (2/4 to 4/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Scheduling, Documentation & Detail Accuracy (Not yet scored): Describe a shift where multiple urgent tasks hit at once—such as check-ins, phone calls, schedule changes, and required logs. How did you decide what to handle first?\n- Safety, Hygiene & Protocol Adherence (Score split (2/4 vs 4/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[4,2],"missing":0,"gaps":1,"flags":0,"advisory":2,"ready":false,"version":"64ec37f347380848","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-1 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 64ec37f347380848\nSummary: 4 of 4 competencies scored across 3 interviewer(s); 4 observable evidence item(s); 2 advisory vague judgment flag(s); 0 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 3/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 2 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (2/4 to 4/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (2/4 vs 4/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."}]},{"name":"Jordan Alvarez","issueKey":"HIRE-2","missing":"Empathetic Patient & Family Communication","addition":"Explained a 20-minute delay to a parent and called back with a new appointment time.","initial":2,"versions":[{"scores":[3,4],"missing":1,"gaps":0,"flags":0,"advisory":3,"ready":false,"version":"fb1be9e570e05e1e","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-2 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: fb1be9e570e05e1e\nSummary: 3 of 4 competencies scored across 3 interviewer(s); 3 observable evidence item(s); 3 advisory vague judgment flag(s); 1 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 3 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Empathetic Patient & Family Communication (No 1-4 rubric score recorded yet across 3 feedback comment(s).)\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Empathetic Patient & Family Communication (Not yet scored): Tell me about a time an anxious or upset parent, patient, or caregiver confronted you about a delay, billing issue, or care concern. Walk me through what you said and did.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3,4],"missing":0,"gaps":0,"flags":0,"advisory":3,"ready":true,"version":"763a7f4b722f5e71","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-2 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Ready for Human Decision\nEvidence Version: 763a7f4b722f5e71\nSummary: 4 of 4 competencies scored across 3 interviewer(s); 4 observable evidence item(s); 3 advisory vague judgment flag(s); 0 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3.5/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 3 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- All competencies scored with aligned calibration.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[2,4],"missing":1,"gaps":1,"flags":0,"advisory":3,"ready":false,"version":"abe6a08e9ec71deb","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-2 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: abe6a08e9ec71deb\nSummary: 3 of 4 competencies scored across 3 interviewer(s); 3 observable evidence item(s); 3 advisory vague judgment flag(s); 1 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 3/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 3 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Empathetic Patient & Family Communication (No 1-4 rubric score recorded yet across 3 feedback comment(s).)\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (2/4 to 4/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (2/4 vs 4/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n- Empathetic Patient & Family Communication (Not yet scored): Tell me about a time an anxious or upset parent, patient, or caregiver confronted you about a delay, billing issue, or care concern. Walk me through what you said and did.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[2,4],"missing":0,"gaps":1,"flags":0,"advisory":3,"ready":false,"version":"eac5855b9a85c6f1","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-2 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: eac5855b9a85c6f1\nSummary: 4 of 4 competencies scored across 3 interviewer(s); 4 observable evidence item(s); 3 advisory vague judgment flag(s); 0 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 3/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 3 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (2/4 to 4/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (2/4 vs 4/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."}]},{"name":"Sam Rivera","issueKey":"HIRE-3","missing":"Team Handoffs, Reliability & Coaching","addition":"Documented 12 pending callbacks and verified the handoff with the next coordinator.","initial":0,"versions":[{"scores":[3],"missing":1,"gaps":0,"flags":1,"advisory":1,"ready":false,"version":"9e533d0107db5e84","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 9e533d0107db5e84\nSummary: 3 of 4 competencies scored across 2 interviewer(s); 3 observable evidence item(s); 1 advisory vague judgment flag(s); 1 missing score(s); 1 bias-risk flag(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n3. Protected-Characteristic / Bias Risk Flags (Summary Only — ACTION REQUIRED):\n- [HIGH] Family / Pregnancy / Marital Reference — inspect and remediate directly in the Interview Loop Kit panel (verbatim quote redacted).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Team Handoffs, Reliability & Coaching (No 1-4 rubric score recorded yet across 2 feedback comment(s).)\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Team Handoffs, Reliability & Coaching (Not yet scored): Tell me about a time a teammate was overwhelmed or disagreed with you about how to handle a routine during a busy day. How did you work through it?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3],"missing":0,"gaps":0,"flags":1,"advisory":1,"ready":false,"version":"49a3f6be42aeb71d","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 49a3f6be42aeb71d\nSummary: 4 of 4 competencies scored across 2 interviewer(s); 4 observable evidence item(s); 1 advisory vague judgment flag(s); 0 missing score(s); 1 bias-risk flag(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n3. Protected-Characteristic / Bias Risk Flags (Summary Only — ACTION REQUIRED):\n- [HIGH] Family / Pregnancy / Marital Reference — inspect and remediate directly in the Interview Loop Kit panel (verbatim quote redacted).\n\n4. Missing Scores & Calibration Gaps:\n- All competencies scored with aligned calibration.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3,1],"missing":1,"gaps":1,"flags":1,"advisory":1,"ready":false,"version":"3ff533dac0a017ba","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 3ff533dac0a017ba\nSummary: 3 of 4 competencies scored across 2 interviewer(s); 3 observable evidence item(s); 1 advisory vague judgment flag(s); 1 missing score(s); 1 calibration split(s); 1 bias-risk flag(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 2/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n3. Protected-Characteristic / Bias Risk Flags (Summary Only — ACTION REQUIRED):\n- [HIGH] Family / Pregnancy / Marital Reference — inspect and remediate directly in the Interview Loop Kit panel (verbatim quote redacted).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Team Handoffs, Reliability & Coaching (No 1-4 rubric score recorded yet across 3 feedback comment(s).)\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (1/4 to 3/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (1/4 vs 3/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n- Team Handoffs, Reliability & Coaching (Not yet scored): Tell me about a time a teammate was overwhelmed or disagreed with you about how to handle a routine during a busy day. How did you work through it?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3,1],"missing":0,"gaps":1,"flags":1,"advisory":1,"ready":false,"version":"404c65d0e1e6718f","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 404c65d0e1e6718f\nSummary: 4 of 4 competencies scored across 2 interviewer(s); 4 observable evidence item(s); 1 advisory vague judgment flag(s); 0 missing score(s); 1 calibration split(s); 1 bias-risk flag(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 2/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n3. Protected-Characteristic / Bias Risk Flags (Summary Only — ACTION REQUIRED):\n- [HIGH] Family / Pregnancy / Marital Reference — inspect and remediate directly in the Interview Loop Kit panel (verbatim quote redacted).\n\n4. Missing Scores & Calibration Gaps:\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (1/4 to 3/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (1/4 vs 3/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3],"missing":1,"gaps":0,"flags":0,"advisory":1,"ready":false,"version":"6bd0d0b667acbd2c","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 6bd0d0b667acbd2c\nSummary: 3 of 4 competencies scored across 2 interviewer(s); 3 observable evidence item(s); 1 advisory vague judgment flag(s); 1 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Team Handoffs, Reliability & Coaching (No 1-4 rubric score recorded yet across 2 feedback comment(s).)\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Team Handoffs, Reliability & Coaching (Not yet scored): Tell me about a time a teammate was overwhelmed or disagreed with you about how to handle a routine during a busy day. How did you work through it?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3],"missing":0,"gaps":0,"flags":0,"advisory":1,"ready":true,"version":"7bc87eb7c741b9cd","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Ready for Human Decision\nEvidence Version: 7bc87eb7c741b9cd\nSummary: 4 of 4 competencies scored across 2 interviewer(s); 4 observable evidence item(s); 1 advisory vague judgment flag(s); 0 missing score(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- All competencies scored with aligned calibration.\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3,1],"missing":1,"gaps":1,"flags":0,"advisory":1,"ready":false,"version":"035d8d53a638e4bf","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 035d8d53a638e4bf\nSummary: 3 of 4 competencies scored across 2 interviewer(s); 3 observable evidence item(s); 1 advisory vague judgment flag(s); 1 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 2/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Missing Score] — MISSING SCORE · 0 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Missing Score: Team Handoffs, Reliability & Coaching (No 1-4 rubric score recorded yet across 3 feedback comment(s).)\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (1/4 to 3/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (1/4 vs 3/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n- Team Handoffs, Reliability & Coaching (Not yet scored): Tell me about a time a teammate was overwhelmed or disagreed with you about how to handle a routine during a busy day. How did you work through it?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."},{"scores":[3,1],"missing":0,"gaps":1,"flags":0,"advisory":1,"ready":false,"version":"53af221c21c394de","draft":"[INTERVIEW LOOP KIT — DRAFT DECISION MEMO]\nIssue: HIRE-3 — Interview Debrief Draft\nMemo Status: DRAFT — HUMAN APPROVAL REQUIRED (Auto-decision disabled)\nEvidence Readiness: Needs More Evidence Before Final Decision\nEvidence Version: 53af221c21c394de\nSummary: 4 of 4 competencies scored across 2 interviewer(s); 4 observable evidence item(s); 1 advisory vague judgment flag(s); 0 missing score(s); 1 calibration split(s).\n\n1. Competency Evidence Summary (Minimized — Names, Source Titles & Custom Labels Omitted):\n- Scheduling, Documentation & Detail Accuracy [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Safety, Hygiene & Protocol Adherence [Calibration Gap] — avg 2/4 across 2 panelist(s) · 1 observable evidence item(s)\n- Empathetic Patient & Family Communication [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n- Team Handoffs, Reliability & Coaching [Strong Evidence] — avg 3/4 across 1 panelist(s) · 1 observable evidence item(s)\n\n2. Advisory Vague Judgments (Coaching Summary Only):\n- 1 advisory vague judgment note(s) flagged in the Interview Loop Kit panel (verbatim comment excerpts and interviewer names omitted from static Jira comments).\n\n4. Missing Scores & Calibration Gaps:\n- Calibration Gap: Safety, Hygiene & Protocol Adherence — Scores across 2 distinct interviewers diverge by 2 points (1/4 to 3/4). Debrief required before human decision.\n\n5. Suggested Follow-Up Questions for Unscored/Disputed Competencies:\n- Safety, Hygiene & Protocol Adherence (Score split (1/4 vs 3/4)): Describe a moment when following a mandatory protocol slowed you down while people were waiting. How did you balance speed with safety?\n\n---\nHUMAN DECISION REQUIRED: Open the \"Interview Loop Kit\" panel on this Jira issue to inspect full observable evidence and record an explicit human hiring decision."}]}],"guardrails":[{"category":"Age","avoid":"How old are you, or what year did you graduate high school/college?","askInstead":"Are you legally authorized to work in this role and able to meet the published schedule?"},{"category":"Family & Pregnancy","avoid":"Are you married, do you have young children, or do you plan to start a family soon?","askInstead":"This role requires coverage for \"7:30am-4:00pm, weekdays, opening shift\". Can you reliably meet this published schedule?"},{"category":"Health & Disability","avoid":"Do you have any medical conditions, back issues, or frequent doctor visits?","askInstead":"Are you able to perform the essential duties of this role, with or without reasonable accommodation?"},{"category":"Religion & Holidays","avoid":"Which religious holidays do you observe, or do you attend church on Sundays?","askInstead":"Here is our published rotation for weekend/holiday coverage. Are you able to work this rotation with standard accommodation policies?"},{"category":"Origin & Language","avoid":"Where are you originally from, or is English your native language?","askInstead":"Which languages can you use professionally to communicate with customers, patients, families, and colleagues?"},{"category":"Finances & Housing","avoid":"Do you own your own car or rent nearby? How far is your commute?","askInstead":"Do you have reliable transportation or setup to start on time for scheduled shifts?"}]}</script>
+<script>function screenInterviewQuestion(question, guardrails) {
+  const text = question.trim().replace(/\s+/g, ' ');
+  const patterns = {
+    'Age': /\b(how old|your age|years? old|date of birth|born in|year did you graduate|when did you graduate|retire(?:ment)?)\b/i,
+    'Family & Pregnancy': /\b(married|marital|pregnan\w*|(?:have|your|any|many|planning|raising|want)(?: (?:any|young|more|a|your|own))* (?:children|kids|child|bab(?:y|ies))|childcare (?:at home|arrangements?)|maternity|spouse|husband|wife|(?:start|plan|hav)(?:e|ning|ing)? a family|family plans?)\b/i,
+    'Health & Disability': /\b(disabilit(?:y|ies)|disabled|medical (?:conditions?|history)|health (?:issues?|problems?)|back issues|doctor visits?|medications?)\b/i,
+    'Religion & Holidays': /\b(religio\w*|church|mosque|synagogue|faith|worship)\b/i,
+    'Origin & Language': /\b(native (?:language|speaker|tongue)|nationality|where (?:were you born|are you (?:originally )?from|did you grow up)|country of origin|accent|ethnic\w*|race)\b/i,
+    'Finances & Housing': /\b(own (?:your own |a )?(?:car|home)|rent|mortgage|commute|debts?|credit score|where do you live)\b/i
+  };
+  return guardrails.find(rule => patterns[rule.category]?.test(text)) || null;
+}</script>
+<!-- End generated sandbox -->
+<script>
+(() => {
+  const { candidates, guardrails } = JSON.parse(document.getElementById('sandbox-data').textContent);
+  const el = id => document.getElementById('loop-' + id);
+  const question = el('question');
+  let candidate, reviewedVersion, expired;
+  const people = candidates.map(person => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = person.name;
+    button.addEventListener('click', () => {
+      if (candidate !== person) select(person);
+    });
+    el('people').append(button);
+    return button;
+  });
+
+  function select(person) {
+    candidate = person;
+    reviewedVersion = null;
+    expired = false;
+    people.forEach((button, i) => button.setAttribute('aria-pressed', String(candidates[i] === person)));
+    el('key').textContent = person.issueKey + ' · Fictional';
+    el('skill').textContent = person.missing;
+    el('example').textContent = person.addition;
+    el('score').setAttribute('aria-pressed', 'false');
+    el('split').checked = Boolean(person.initial & 2);
+    el('correct').checked = false;
+    el('correct-row').hidden = !person.versions[person.initial].flags;
+    el('details').open = false;
+    render();
+  }
+
+  function metric(id, before, after) {
+    const field = el(id);
+    field.replaceChildren();
+    if (before === after) {
+      field.textContent = after;
+      field.removeAttribute('aria-label');
+      return;
+    }
+    const old = document.createElement('del');
+    const next = document.createElement('ins');
+    old.textContent = before;
+    next.textContent = after;
+    field.append(old, next);
+    field.setAttribute('aria-label', before + ' changed to ' + after);
+  }
+
+  // Compare only the engine's minimized public drafts. Never interpolate input as HTML.
+  function draftDiff(before, after) {
+    const view = el('diff');
+    view.replaceChildren();
+    const original = before.split('\n');
+    const current = after.split('\n');
+    const changed = before !== after;
+    el('summary').textContent = changed ? 'Compare redacted drafts · original vs current' : 'View redacted draft';
+    if (changed) {
+      for (const line of original) {
+        if (line && !current.includes(line)) {
+          const removed = document.createElement('del');
+          removed.textContent = '− ' + line;
+          view.append(removed);
+        }
+      }
+      view.append('\n');
+    }
+    for (const line of current) {
+      if (!line || original.includes(line)) view.append(line + '\n');
+      else {
+        const added = document.createElement('ins');
+        added.textContent = '+ ' + line;
+        view.append(added);
+      }
+    }
+  }
+
+  function currentDraft() {
+    const score = el('score').getAttribute('aria-pressed') === 'true';
+    return candidate.versions[Number(score) + 2 * Number(el('split').checked) + 4 * Number(el('correct').checked)];
+  }
+
+  function render() {
+    const initial = candidate.versions[candidate.initial];
+    const memo = currentDraft();
+    if (reviewedVersion && reviewedVersion !== memo.version) {
+      reviewedVersion = null;
+      expired = true;
+    }
+    el('score').textContent = memo.missing ? 'Add missing score · 3/4' : 'Remove score · 3/4';
+    el('score').className = memo.missing ? 'btn-primary' : 'btn-secondary';
+    el('spread').textContent = memo.scores.length === 1 ? memo.scores[0] + '/4 · one score'
+      : memo.scores.join(' vs ') + ' · Δ ' + (Math.max(...memo.scores) - Math.min(...memo.scores));
+    document.querySelectorAll('.loop-scale li').forEach((item, i) => item.classList.toggle('scored', memo.scores.includes(i + 1)));
+    el('version').textContent = memo.version;
+    const reasons = [memo.missing && 'Missing score', memo.gaps && 'Calibration gap', memo.flags && 'Bias risk'].filter(Boolean);
+    el('shackle').setAttribute('d', memo.ready ? 'M7 10V7a5 5 0 0 1 10 0' : 'M7 10V7a5 5 0 0 1 10 0v3');
+    el('status').dataset.stale = String(expired);
+    el('gate').textContent = reviewedVersion ? 'Reviewed locally' : memo.ready ? 'Ready for human review' : 'Draft locked';
+    el('reason').textContent = (expired ? 'Review expired. ' : '') + (reasons.join(' · ') ||
+      (reviewedVersion ? 'No comment posted or decision recorded.' : 'Evidence complete. A person still decides.'));
+    metric('count', (4 - initial.missing) + '/4', (4 - memo.missing) + '/4');
+    for (const field of ['gaps', 'flags', 'advisory']) metric(field, initial[field], memo[field]);
+    el('review').disabled = !memo.ready || Boolean(reviewedVersion);
+    el('review').textContent = reviewedVersion ? 'Version reviewed' : 'Mark this draft reviewed';
+    draftDiff(initial.draft, memo.draft);
+  }
+
+  function checkQuestion() {
+    const match = screenInterviewQuestion(question.value, guardrails);
+    const empty = !question.value.trim();
+    el('warning').textContent = match ? 'Intercepted · ' + match.category : empty ? 'Try a question' : 'No rule matched';
+    el('alternative').textContent = match ? match.askInstead : empty ? 'Ask about the role or the schedule.'
+      : 'Check job relevance with a human. This practice question never changes recorded feedback.';
+    el('rewrite').textContent = match ? 'Use this rewrite' : 'Try the original question';
+    return match;
+  }
+  el('rewrite').addEventListener('click', () => {
+    const match = checkQuestion();
+    question.value = match ? match.askInstead : question.defaultValue;
+    checkQuestion();
+    question.focus();
+  });
+  question.addEventListener('input', checkQuestion);
+  el('score').addEventListener('click', () => {
+    el('score').setAttribute('aria-pressed', String(el('score').getAttribute('aria-pressed') !== 'true'));
+    render();
+  });
+  el('split').addEventListener('change', render);
+  el('correct').addEventListener('change', render);
+  el('review').addEventListener('click', () => {
+    const memo = currentDraft();
+    if (!memo.ready) return;
+    reviewedVersion = memo.version;
+    expired = false;
+    render();
+  });
+  function reset() {
+    select(candidates[0]);
+    question.value = question.defaultValue;
+    checkQuestion();
+  }
+  el('reset').addEventListener('click', reset);
+  reset();
+  document.getElementById('loop').hidden = false;
+})();
+</script>
 <script>
 (() => {
   /* Hero one-shot flip replay */

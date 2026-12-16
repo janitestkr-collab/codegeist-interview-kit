@@ -27,6 +27,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, NavigationTarget, router } from '@forge/bridge';
 import { applyLoadResult } from './loadResult';
+import { demoSeedSummary } from '../domain/demoSeedData';
 
 const kpiStripStyle = xcss({
   paddingBlock: 'space.200',
@@ -387,6 +388,7 @@ const ProjectHubApp = () => {
     return classifiedCandidates;
   }, [classifiedCandidates, filter]);
 
+  const seedSummary = demoSeedSummary(selectedSpaceOption?.value);
   const spaceOptions = [
     { label: 'Jira descriptions only (do not write to Confluence)', value: '__jira_only__' },
     ...(state?.confluenceSpaces || []).map((s) => ({
@@ -615,14 +617,14 @@ const ProjectHubApp = () => {
               <Box xcss={emptyCardStyle}>
                 <EmptyState
                   header="No hiring candidates in this project yet"
-                  description="Try the full structured hiring loop in 1 click without CLI scripts or API tokens. Seeding the fictional demo creates 1 Confluence Job Description and 3 clearly labeled fictional candidates — all 3 start Blocked on Evidence (missing score, 2-point calibration split, and a high-severity bias risk flag). Add the 1 missing score on Priya Nair to walk through the Blocked → Ready for Debrief transition."
+                  description={`Try the fictional demo with ${seedSummary}. All three start Blocked on Evidence. Add Priya Nair’s missing score to see her move to Ready for Debrief.`}
                   primaryAction={
                     <Button
                       appearance="primary"
                       isDisabled={busy || !state?.permissions?.canCreate}
                       onClick={() => setShowDemoModal(true)}
                     >
-                      Seed Demo Loop (1 JD + 3 Candidates)
+                      Seed Demo Loop
                     </Button>
                   }
                 />
@@ -666,7 +668,7 @@ const ProjectHubApp = () => {
                 <Stack space="space.150">
                   <SectionMessage appearance="information" title="100% Fictional Data — Zero External Calls">
                     <Text>
-                      Creates 1 fictional Confluence Job Description (Oakridge Pediatric Clinic) and 3 clearly labeled fictional Jira candidate issues in project {state?.projectKey}:
+                      Create or reuse {seedSummary} for project {state?.projectKey}.
                     </Text>
                   </SectionMessage>
                   <Text size="small">
@@ -679,7 +681,7 @@ const ProjectHubApp = () => {
                     • Sam Rivera (Fictional) — Starts Blocked (HIGH-severity protected-characteristic bias risk flag + 1 missing score alongside concrete evidence).
                   </Text>
                   <Box>
-                    <Label labelFor="demo-space-select">Target Confluence Space for Sample JD</Label>
+                    <Label labelFor="demo-space-select">Confluence space (optional)</Label>
                     <Select
                       inputId="demo-space-select"
                       options={spaceOptions}

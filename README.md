@@ -11,6 +11,12 @@ Built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (*Apps for Bu
 
 ---
 
+## Try the hiring loop offline
+
+Open [docs/index.html](./docs/index.html) in a browser and choose **Try the 10-second loop**. Add Priya’s score, mark the draft reviewed and split the panel to see the review expire. Resolve Jordan’s split or correct Sam’s note, then compare the redacted drafts. Check a practice question separately against the kit’s six guardrails.
+
+The sandbox uses fictional data and makes no requests. Run `node scripts/build-sandbox.mjs` after changing the demo, guardrails or feedback engine. It regenerates all 16 evidence combinations and their minimized drafts, including the gate result for a matching review. Local review never posts a comment or records a hiring decision. The screenshots and install link refer to Production 3.1.0.
+
 ## 60-Second Judge Quickstart (After Install — No CLI, No Rovo Required)
 
 1. **Install on Both Products & Check Permissions:** Install using the link above on **both Jira and Confluence on the same Cloud site** (allow extra time for Atlassian access prompts). Use a private test Jira project with **Browse Projects**, **Create Issues**, **Edit Issues**, and **Add Comments**. To record a human decision, you also need **Transition Issues** or **Administer Projects**.
@@ -30,7 +36,8 @@ Built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (*Apps for Bu
    Use only get-interview-kit for [PRIYA-ISSUE-KEY]. Report the missing score count, vague note count and human decision status. Do not build, update, post, approve or recommend a hiring outcome.
    ```
    - **Expected resolver state** *(live Rovo agent tool choice and wording depend on the target site's Rovo runtime)*: before Step 3 → `1` missing score, `2` vague notes, `DRAFT_PENDING_HUMAN_APPROVAL`; after Step 3 → `0` missing scores, `2` vague notes, `STALE_REQUIRES_REREVIEW_PRIOR_HOLD_MORE_EVIDENCE`.
-   - **Action boundaries:** `build-interview-kit` (`CREATE`), `analyze-candidate-feedback` (`UPDATE`), `get-interview-kit` (`GET`), and **0 automated approval tools**. For Jira draft debrief comments, the Jira panel UI enforces explicit confirmation of the reviewed `evidenceFingerprint`, and the backend analyze handler posts only when `postDraftComment:true` receives a matching reviewed fingerprint (omitted by declared `manifest.yml` Rovo inputs, which return `postedCommentId:null`, while handler tests verify the fingerprint gate directly). If Rovo prompts for billing or permissions, stop and use the Jira panel — core workflows need no Rovo.
+   - **Action boundaries:** `build-interview-kit` (`CREATE`), `analyze-candidate-feedback` (`UPDATE`), `get-interview-kit` (`GET`), and **0 automated approval tools**. In this source revision, Analyze with `issueKey` first. Show the human the returned `draftMemoText` and `evidenceFingerprint`. Only after explicit confirmation, request `postDraftComment: true` with that fingerprint as `reviewedMemoFingerprint`. If Rovo prompts for billing or permissions, stop and use the Jira panel.
+   - **Analyze posting contract (source revision).** The flag defaults to false. Only the boolean `true` requests a post. A missing or stale `reviewedMemoFingerprint`, outdated kit, incomplete evidence or unavailable decision history blocks posting. The result can still include `draftMemoText` with `draftCommentBlocked: true` and `postedCommentId: null`. Check Jira comment permissions, the returned ID and any error before reporting success. The fingerprint identifies a version. Human confirmation is a separate step.
 
 ---
 
@@ -38,7 +45,7 @@ Built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (*Apps for Bu
 
 1. **Zero Direct Third-Party Egress (`Runs on Atlassian` Eligible):** Forge `nodejs24.x` (`256 MB`), native UI Kit v12, **7 minimal scopes** (6 `api.asUser()` Jira/Confluence scopes + `storage:app`), **0 `permissions.external`**, **0 webtriggers**, and **0 third-party APIs**.
 2. **One Shared Decision Model Across All 4 Surfaces (`readCurrentDecisionView`):** Issue Panel, Hiring Loop Hub, Rovo/MCP actions, and newly published Confluence Decision Briefs read the exact same latest-slot append-only log (`FAIL_IF_EXISTS`) against a criteria- and comment-bound SHA-256 `evidenceFingerprint`. Reverted evidence can never resurrect an older offer.
-3. **83/83 Automated Offline Tests & Clean Lint:** 30 audit-scenario regressions + 34 resolver tests (including a 32-case concurrency/fault matrix and KVS outage `UNAVAILABLE` fail-closed tests) + 13 domain engine tests + 6 draft publishing and redaction tests pass in Node 24; `forge lint` reports 0 errors and 0 warnings.
+3. **88 offline tests in Node 24.** The 83 existing tests cover audit scenarios, resolvers, domain logic, publishing and redaction. Five additional tests cover seeding, guardrail layout, the Rovo contract, question rewrites and sandbox parity.
 
 ---
 
@@ -47,7 +54,8 @@ Built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (*Apps for Bu
 - **Structured JD Rubrics & Guardrails (`kitEngine.js`):** Parses Confluence or Jira job descriptions strictly as the caller (`api.asUser()`), prioritizing up to 4 JD `Custom Competencies` and filling remaining slots from a **12-competency catalog** spanning healthcare/childcare and general Business Teams (*Sales, Marketing, HR/People Ops, Finance/Compliance, Support/SLA, Stakeholder/Project*). Outputs 2 STAR questions + follow-ups, a 1–4 scoring rubric, a 6-category **Do Not Ask** table, and 4 role-based Jira sub-tasks (with `Task` + `Relates` fallback and title-free `Custom Competency #N [CC-XXXXXXXX]` references).
 - **Live Caller-Scoped Evidence Audit (`feedbackEngine.js` & `Hiring Loop Hub`):** Recomputes candidate memos live per caller from visible unrestricted Jira comments (storing only non-PII `memo-meta:<issueKey>` in KVS). Flags missing scores, vague clichés, 2+ point calibration splits across distinct interviewer labels (one Jira account can seed multiple interviewer labels in demo mode), and explicit protected-characteristic phrases. Hub compares up to 50 recent visible issues.
 - **Bidirectional Confluence Workflow & Fail-Closed Publishing (`confluenceFormatter.js`):** Launch candidate loops directly from any Confluence JD (`••• → Apps → Start Hiring Loop in Jira`) without copying the JD title into Jira summaries. Publish Interview Kits and Decision Briefs (`Hiring Decision Brief (<issueKey>)`, numbered `Panelist #1` labels) only into an explicitly selected space and optional restricted parent page, aborting if an existing app-owned page cannot be verified or its parent differs.
-- **Human-Only Governance Gate, Fingerprint-Gated Draft Comments & Admin Privacy Cleanup (`decisionModel.js`, `atlassianService.js`):** Server-side permission (`Browse ∧ Edit ∧ (Transition ∨ Admin)`) and `/rest/api/3/myself` signer verification, mandatory `expectedMemoFingerprint`, explicit flag acknowledgment before `PROCEED_TO_OFFER`, fingerprint-gated Jira draft comment posting where the Jira panel UI enforces explicit confirmation of the reviewed `evidenceFingerprint` and the backend analyze handler posts only when `postDraftComment:true` receives a matching reviewed fingerprint (omitted by declared `manifest.yml` Rovo inputs, which return `postedCommentId:null`, while handler tests verify the gate directly; cross-audience redaction keeps restricted Confluence JD titles and custom rubric names out of Jira comments), zero Jira entity property writes since development release `v3.2.0` (legacy records read-only with provenance labels), email redaction in kit/rationale text, and in-app Project Admin Privacy Cleanup (`accountId → ERASED_USER`, explicit `FAILED_UNAVAILABLE` on outages).
+- **Human decisions and draft comments.** Recording a decision requires `Browse ∧ Edit ∧ (Transition ∨ Admin)`, signer verification via `/rest/api/3/myself` and the current `expectedMemoFingerprint`. Unresolved flags require explicit acknowledgment before `PROCEED_TO_OFFER`. For draft comments, the Jira panel asks for confirmation and Rovo/MCP uses two Analyze calls. Both posting paths check the reviewed fingerprint against the last analysis and current evidence.
+- **Privacy and cleanup.** Jira drafts omit restricted Confluence titles, custom rubric names and raw quotes. The app redacts email addresses from kit and rationale text. Since development release `v3.2.0`, it reads legacy Jira entity properties with provenance labels and writes none. Project Admin Privacy Cleanup replaces account IDs with `ERASED_USER` and reports `FAILED_UNAVAILABLE` during outages.
 
 ### Decision State Machine (Production `3.1.0` — Full Contract in [docs/DECISION_MODEL.md](./docs/DECISION_MODEL.md))
 
@@ -72,14 +80,14 @@ stateDiagram-v2
 - `src/domain/` — Pure no-network domain engines: `kitEngine.js` (JD parser, 12-competency catalog, Do-Not-Ask table), `feedbackEngine.js` (evidence matrix, calibration splits, SHA-256 `evidenceFingerprint`), `confluenceFormatter.js` (XHTML builders, custom-competency guards), `decisionModel.js` (unified state machine), `demoSeedData.js` (100% fictional 3-candidate dataset).
 - `src/services/atlassianService.js` — Caller-scoped (`api.asUser()`) Jira v3 & Confluence v2 client, permission checks, paginated comments, email-stripped KVS persistence, append-only decision log (`decision:<issueKey>:log-NNNNNN` + `decision-head:<issueKey>`), and fail-closed publishing.
 - `src/index.js` & `src/frontend/` — Auth-hardened Forge resolvers, shared Rovo/MCP action handlers, and native UI Kit v12 frontends (`index.jsx` with 4-tab **Overview / Interview Kit / Feedback / Decision Memo** layout, `projectHub.jsx`, `confluenceAction.jsx`).
-- `test/` — **83 offline Node tests** (30 audit regression scenarios + legacy fixtures; 34 resolver & 32-case concurrency/fault matrix tests; 13 pure domain engine tests; 6 draft publishing and redaction tests).
+- `test/` — **88 offline Node tests**, including the 32-case concurrency and fault matrix.
 
 ---
 
 ## Local Test & Deploy from Source
 
 ```bash
-# Offline automated test suite (83/83 pass, zero network)
+# Offline automated test suite
 npm install
 npm test
 node scripts/seed-demo.mjs --dry-run
@@ -96,6 +104,6 @@ forge install --product Confluence --site <your-site>.atlassian.net -e developme
 
 ## Scope & Disclosures
 
-- **Scope:** Hiring Loop Hub and Project Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 comments (truncation blocks `PROCEED_TO_OFFER`); the **Decision Memo** tab displays the latest decision and any legacy reference while the resolver can load up to 100 log entries. Deterministic coaching assists human judgment without claiming bias elimination or legal compliance; the append-only KVS log provides operational accountability rather than an immutable legal archive, and concurrency/outage behavior was verified against offline in-memory mocks. Published Confluence briefs and optional fingerprint-gated Jira draft comments remain point-in-time snapshots; the Jira panel UI enforces explicit confirmation of the reviewed fingerprint while the backend analyze handler posts only when `postDraftComment:true` receives a matching reviewed fingerprint (declared `manifest.yml` Rovo inputs omit that fingerprint and return `postedCommentId:null`, while handler tests verify the gate directly); optional Rovo/MCP depends on site plan/credits and exposes zero automated approval tools, and fresh third-party installs or external MCP clients remain unverified end-to-end.
+- **Scope:** Hiring Loop Hub and Project Privacy Cleanup scan the latest 50 Jira issues; comment pagination caps at 500 comments (truncation blocks `PROCEED_TO_OFFER`); the **Decision Memo** tab displays the latest decision and any legacy reference while the resolver can load up to 100 log entries. Deterministic coaching assists human judgment without claiming bias elimination or legal compliance; the append-only KVS log provides operational accountability rather than an immutable legal archive, and concurrency/outage behavior was verified against offline in-memory mocks. Published Confluence briefs and optional fingerprint-gated Jira draft comments remain point-in-time snapshots; optional Rovo/MCP depends on site plan/credits and exposes zero automated approval tools, and fresh third-party installs or external MCP clients remain unverified end-to-end.
 - **AI & Media Disclosure:** Planned, coded, tested, deployed, verified, and documented largely by AI agents (Anthropic Claude, Google Gemini, OpenAI Codex) on the entrant's machine under the entrant's accounts and Forge free tier; runtime core makes zero external LLM calls. All demo organizations, candidates, and interviewers are 100% fictional (`docs/screens/` contains 14 live Production `3.1.0` captures at `1440×900` from the same fictional-data demo). The 2:59 edited walkthrough (`demo-v6.mp4` + `demo-v6.en.srt`) uses offline **Kokoro-82M** (Apache-2.0) via `kokoro-onnx` (MIT) English voiceover, royalty-free procedural BGM/SFX, and synced captions.
 - **License:** MIT — see [LICENSE](./LICENSE).
