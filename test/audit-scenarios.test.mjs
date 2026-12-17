@@ -25,6 +25,7 @@ import {
 import { generateInterviewKit } from '../src/domain/kitEngine.js';
 import { analyzeInterviewerFeedback } from '../src/domain/feedbackEngine.js';
 import { DEMO_DATASET } from '../scripts/seed-demo.mjs';
+import { buildRevertProof } from '../scripts/build-sandbox.mjs';
 import { createMockAtlassianEnvironment } from './support/mockAtlassian.mjs';
 
 const ctx = { accountId: 'acct-hiring-mgr', extension: { issue: { key: 'HIRE-1' } } };
@@ -911,4 +912,79 @@ test('AUD-G3g-D: skill/README/UI wording matches v3.5 storage, and the hub subti
   const subtitle = hub.indexOf('Scanned latest');
   assert.ok(subtitle > 0);
   assert.match(hub.slice(Math.max(0, subtitle - 120), subtitle), /\{state \? \(/, 'scan subtitle must render only when state exists');
+});
+
+test('AUD-REVERT-PARITY: #revert sandbox proof matches readFourSurfaces (panel, Hub, Get, Brief) 4/4 with zero Offer resurrection', async () => {
+  const env = setup();
+  const revert = buildRevertProof();
+  try {
+    await panelResolvers.buildKit({ payload: { confluencePageId: '55501' }, context: ctx });
+
+    // Step 1: Offer on fingerprint A
+    const fp1 = (await analyze()).memo.evidenceFingerprint;
+    assert.equal(fp1.slice(0, 16), revert.fingerprints.a);
+    assert.equal((await decide('PROCEED_TO_OFFER', fp1)).ok, true);
+    const s1 = await readFourSurfaces(env);
+    assertCurrentEverywhere(s1, 'PROCEED_TO_OFFER', 'AUD-REVERT step 1');
+    assert.equal(revert.states.step1Offer.latestDecision, s1.panel.approval.decision);
+    assert.equal(revert.states.step1Offer.approvalIsCurrent, s1.panel.approvalIsCurrent);
+    assert.equal(revert.states.step1Offer.historyCount, (await loadApprovalHistory('HIRE-1')).length);
+
+    // Step 2: New comment added -> human Do Not Proceed on fingerprint B
+    addComment(env, 'HIRE-1', {
+      id: '72001',
+      accountId: 'acct-bennett',
+      name: 'Marcus Bennett',
+      text: 'Interviewer: Marcus Bennett\nReference check documented two missed medication logs in the last role.'
+    });
+    const fp2 = (await analyze()).memo.evidenceFingerprint;
+    assert.notEqual(fp2, fp1);
+    assert.equal(fp2.slice(0, 16), revert.fingerprints.b);
+    assert.equal((await decide('DO_NOT_PROCEED', fp2)).ok, true);
+    const s2 = await readFourSurfaces(env);
+    assertCurrentEverywhere(s2, 'DO_NOT_PROCEED', 'AUD-REVERT step 2');
+    assert.equal(revert.states.step2DoNotProceed.latestDecision, s2.hubRow.approvalDecision);
+    assert.equal(revert.states.step2DoNotProceed.approvalIsCurrent, s2.hubRow.approvalIsCurrent);
+    assert.equal(revert.states.step2DoNotProceed.historyCount, (await loadApprovalHistory('HIRE-1')).length);
+
+    // Delete the new comment -> evidence reverts to A, latest B stays STALE on all 4 surfaces (0 Offer resurrection)
+    removeComment(env, 'HIRE-1', '72001');
+    const fp3 = (await analyze()).memo.evidenceFingerprint;
+    assert.equal(fp3, fp1);
+    assert.equal(revert.fingerprints.revertedMatchesA, true);
+    const s3 = await readFourSurfaces(env);
+    assertStaleEverywhere(s3, 'DO_NOT_PROCEED', 'AUD-REVERT after delete');
+    const delState = revert.states.afterDeleteComment;
+    assert.equal(delState.liveFp, revert.fingerprints.a);
+    assert.equal(delState.latestFp, revert.fingerprints.b);
+    assert.equal(delState.latestSeq, 2);
+    assert.equal(delState.latestDecision, 'DO_NOT_PROCEED');
+    assert.notEqual(delState.latestDecision, 'PROCEED_TO_OFFER');
+    assert.equal(delState.decisionStatus, 'STALE');
+    assert.equal(delState.staleReason, 'EVIDENCE_CHANGED');
+    assert.equal(delState.approvalIsCurrent, false);
+    assert.equal(delState.historyCount, 2);
+    assert.equal(s3.panel.approval.decision, delState.latestDecision);
+    assert.equal(s3.hubRow.approvalDecision, delState.latestDecision);
+    assert.equal(s3.action.humanApproval.decision, delState.latestDecision);
+    assert.equal(s3.brief.approvalIsCurrent, delState.approvalIsCurrent);
+
+    // Human re-review -> Follow-up Interview becomes slot #3 CURRENT on all 4 surfaces
+    assert.equal((await decide('FOLLOW_UP_INTERVIEW', fp3)).ok, true);
+    const s4 = await readFourSurfaces(env);
+    assertCurrentEverywhere(s4, 'FOLLOW_UP_INTERVIEW', 'AUD-REVERT after re-review');
+    const reState = revert.states.afterReReview.FOLLOW_UP_INTERVIEW;
+    assert.equal(reState.latestSeq, 3);
+    assert.equal(reState.latestDecision, 'FOLLOW_UP_INTERVIEW');
+    assert.equal(reState.decisionStatus, 'CURRENT');
+    assert.equal(reState.approvalIsCurrent, true);
+    assert.equal(reState.historyCount, 3);
+    assert.equal(reState.historyCount, (await loadApprovalHistory('HIRE-1')).length);
+    assert.equal(s4.panel.approval.decision, reState.latestDecision);
+    assert.equal(s4.hubRow.approvalDecision, reState.latestDecision);
+    assert.equal(s4.action.humanApproval.decision, reState.latestDecision);
+    assert.equal(s4.brief.approvalIsCurrent, reState.approvalIsCurrent);
+  } finally {
+    resetAtlassianClients();
+  }
 });

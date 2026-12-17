@@ -6,16 +6,26 @@ Built on **Atlassian Forge (`nodejs24.x`)** for **Codegeist 2026** (*Apps for Bu
 
 - **Install on Jira & Confluence (Production `3.1.0`, Runs on Atlassian Eligible):** [Install Interview Loop Kit](https://developer.atlassian.com/console/install/538f857b-bca0-4b20-b250-deea853c2eb9?signature=AYABeCpd%2FVrMS%2Fx8%2B8B4yDRbPvIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB2kCOxyYCLi%2FpDTGYdRsovAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJlTlauYjUjlGBtZQwIBEIA7NMrufjO7fsp7xw2xilq8ZrCSiBUqRNYW3Qs2meLO8zRluuQ5Aa6jNJAmnnx8zogsrNdsFfaSDENVAecAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFSiTH5jqohEEliJ6VNPCTwAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMInA5CnT8X1CB2TM1AgEQgDuuSJjwQCjHXbPa9Cf32TZSPYyxrMrPR%2F5QYQkzZsHdwS2Iaxm2onSoEjQpRFBRuZsfSCOMVq9nJ%2BZaswAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbHZpA9cuchzIKqFwgRmvFkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAxamqUacjV16SR5LUkCARCAOwd5Gr7ovMod%2BsAaHIi5uEGOASs5epoBk0gfqTRBisT6ILeKzymL02VWTNH8EPWAQmb4lnRnmm311HJnAgAAAAAMAAAQAAAAAAAAAAAAAAAAAEWez6MJEjNUUzK4m2VGs2f%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJ9Bedl8f1ApYQhQJRMD4gBlVV8zSl9mtBtPd3Z41yzPq%2Fnf%2FJCqhIzYtZovn7Z6adjAnXxepKW6XVaMATzUQVdFdA%3D&product=jira&product=confluence)
 - **Watch Demo Walkthrough (2:59, edited walkthrough using live Production `3.1.0` captures, captions in `demo-v6.en.srt`):** https://youtu.be/9U8k0OHRqRk — jump directly to [1:56 calibration split](https://youtu.be/9U8k0OHRqRk?t=116) · [2:05 bias risk flag](https://youtu.be/9U8k0OHRqRk?t=125) · [2:15 offer approval gate](https://youtu.be/9U8k0OHRqRk?t=135)
-- **Interactive Showcase:** https://janitestkr-collab.github.io/codegeist-interview-kit/ · **Devpost:** https://devpost.com/software/interview-loop-kit
+- **Interactive Showcase & 10-Second Revert Proof:** https://janitestkr-collab.github.io/codegeist-interview-kit/#revert ([Full Showcase](https://janitestkr-collab.github.io/codegeist-interview-kit/)) · **Devpost:** https://devpost.com/software/interview-loop-kit
 - **Docs:** [DECISION_MODEL.md](./docs/DECISION_MODEL.md) · [SKILL.md](./SKILL.md) · [PRIVACY.md](./PRIVACY.md) · [CHANGELOG.md](./CHANGELOG.md) · [LICENSE](./LICENSE)
 
 ---
 
 ## Try the hiring loop offline
 
-Open [docs/index.html](./docs/index.html) in a browser and choose **Try the 10-second loop**. Add Priya’s score, mark the draft reviewed and split the panel to see the review expire. Resolve Jordan’s split or correct Sam’s note, then compare the redacted drafts. Check a practice question separately against the kit’s six guardrails.
+Open [docs/index.html](./docs/index.html) in a browser and choose **Try the 10-second loop**, or jump directly to [`#revert`](https://janitestkr-collab.github.io/codegeist-interview-kit/#revert) (**Can deleting one comment resurrect an old Offer?**) to test reverting evidence back to fingerprint A while keeping the latest human decision (`Do Not Proceed`, fingerprint B) `STALE` until a human records a new slot (`Follow-up Interview`, history count `3`, `CURRENT`). Add Priya’s score, mark the draft reviewed and split the panel to see the review expire. Resolve Jordan’s split or correct Sam’s note, then compare the redacted drafts. Check a practice question separately against the kit’s six guardrails.
 
-The sandbox uses fictional data and makes no requests. Run `node scripts/build-sandbox.mjs` after changing the demo, guardrails or feedback engine. It regenerates all 16 evidence combinations and their minimized drafts, including the gate result for a matching review. Local review never posts a comment or records a hiring decision. The screenshots and install link refer to Production 3.1.0.
+The sandbox and `#revert` replay use fictional data and make no requests (zero auto-decision, zero writes). Run `node scripts/build-sandbox.mjs` after changing the demo, guardrails, decision model, or feedback engine. It regenerates all 16 evidence combinations, their minimized drafts, and the `#revert` proof snapshots from `orderDecisionHistory()` and `deriveDecisionView()`. Local review never posts a comment or records a hiring decision. The screenshots and install link refer to frozen Production 3.1.0.
+
+### Demo Video & Version Errata (`demo-v6` · Production `3.1.0` Frozen vs Audited `3.2` Source)
+
+| Timestamp | Video / Capture Reference | Clarification |
+| --- | --- | --- |
+| `00:26` | Hiring Loop Hub Demo Seeder & Screen `02` | Jira-only creates three issues. A JD needs a selected space. |
+| `02:34` | Offline test count narration (cue `#33`) | The demo reports 83 tests. The audited 3.2 source passed 88. |
+| `02:40` | Rovo Analyze draft posting (cue `#34`) | A blocked post returns a null comment ID. Draft text can still be present. |
+
+> **Unified Errata:** Jira-only creates three issues. A JD needs a selected space. The demo reports 83 tests. The audited 3.2 source passed 88. A blocked post returns a null comment ID. Draft text can still be present.
 
 ## 60-Second Judge Quickstart (After Install — No CLI, No Rovo Required)
 
@@ -45,7 +55,7 @@ The sandbox uses fictional data and makes no requests. Run `node scripts/build-s
 
 1. **Zero Direct Third-Party Egress (`Runs on Atlassian` Eligible):** Forge `nodejs24.x` (`256 MB`), native UI Kit v12, **7 minimal scopes** (6 `api.asUser()` Jira/Confluence scopes + `storage:app`), **0 `permissions.external`**, **0 webtriggers**, and **0 third-party APIs**.
 2. **One Shared Decision Model Across All 4 Surfaces (`readCurrentDecisionView`):** Issue Panel, Hiring Loop Hub, Rovo/MCP actions, and newly published Confluence Decision Briefs read the exact same latest-slot append-only log (`FAIL_IF_EXISTS`) against a criteria- and comment-bound SHA-256 `evidenceFingerprint`. Reverted evidence can never resurrect an older offer.
-3. **88 offline tests in Node 24.** The 83 existing tests cover audit scenarios, resolvers, domain logic, publishing and redaction. Five additional tests cover seeding, guardrail layout, the Rovo contract, question rewrites and sandbox parity.
+3. **90 offline tests in Node 24.** The audited 3.2 source passed 88 tests (83 core audit, resolver, domain, publishing, and redaction tests plus 5 seeding, guardrail layout, Rovo contract, question rewrite, and sandbox parity tests), and 2 additional tests verify `#revert` 4-surface parity and non-resurrection.
 
 ---
 
@@ -80,7 +90,7 @@ stateDiagram-v2
 - `src/domain/` — Pure no-network domain engines: `kitEngine.js` (JD parser, 12-competency catalog, Do-Not-Ask table), `feedbackEngine.js` (evidence matrix, calibration splits, SHA-256 `evidenceFingerprint`), `confluenceFormatter.js` (XHTML builders, custom-competency guards), `decisionModel.js` (unified state machine), `demoSeedData.js` (100% fictional 3-candidate dataset).
 - `src/services/atlassianService.js` — Caller-scoped (`api.asUser()`) Jira v3 & Confluence v2 client, permission checks, paginated comments, email-stripped KVS persistence, append-only decision log (`decision:<issueKey>:log-NNNNNN` + `decision-head:<issueKey>`), and fail-closed publishing.
 - `src/index.js` & `src/frontend/` — Auth-hardened Forge resolvers, shared Rovo/MCP action handlers, and native UI Kit v12 frontends (`index.jsx` with 4-tab **Overview / Interview Kit / Feedback / Decision Memo** layout, `projectHub.jsx`, `confluenceAction.jsx`).
-- `test/` — **88 offline Node tests**, including the 32-case concurrency and fault matrix.
+- `test/` — **90 offline Node tests**, including the 32-case concurrency/fault matrix and 4-surface `#revert` parity tests.
 
 ---
 

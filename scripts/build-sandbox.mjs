@@ -3,9 +3,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { DEMO_DATASET } from '../src/domain/demoSeedData.js';
-import { generateInterviewKit } from '../src/domain/kitEngine.js';
+import { generateInterviewKit, toStoredKit } from '../src/domain/kitEngine.js';
 import { screenInterviewQuestion } from '../src/domain/biasGuard.js';
 import { analyzeInterviewerFeedback, evaluateDraftCommentPublishGate } from '../src/domain/feedbackEngine.js';
+import { orderDecisionHistory, deriveDecisionView } from '../src/domain/decisionModel.js';
 
 const jd = DEMO_DATASET.confluencePage;
 const kit = generateInterviewKit({
@@ -19,6 +20,93 @@ const additions = [
   'Explained a 20-minute delay to a parent and called back with a new appointment time.',
   'Documented 12 pending callbacks and verified the handoff with the next coordinator.'
 ];
+
+export function buildRevertProof() {
+  const revertKit = toStoredKit(generateInterviewKit({
+    roleTitle: jd.title,
+    sourceType: 'confluence-page',
+    sourceRef: '55501',
+    sourceTitle: jd.title,
+    jdText: jd.htmlBody,
+    issueKey: 'HIRE-1'
+  }));
+  const spec = DEMO_DATASET.candidates[0];
+  const baseComments = spec.comments.map((bodyText, idx) => ({
+    id: '3000' + (idx + 1),
+    authorAccountId: 'acct-' + (idx + 1),
+    bodyText
+  }));
+  const addedComment = {
+    id: '72001',
+    authorAccountId: 'acct-bennett',
+    bodyText: 'Interviewer: Marcus Bennett\nReference check documented two missed medication logs in the last role.'
+  };
+  const withComment = [...baseComments, addedComment];
+  const afterDelete = [...baseComments];
+
+  const analyzeRevert = (comments) => analyzeInterviewerFeedback({
+    kit: revertKit,
+    issueKey: 'HIRE-1',
+    candidateName: spec.summary,
+    comments
+  });
+
+  const fp1 = analyzeRevert(baseComments).evidenceFingerprint;
+  const fp2 = analyzeRevert(withComment).evidenceFingerprint;
+  const fp3 = analyzeRevert(afterDelete).evidenceFingerprint;
+  if (fp1.length !== 64 || fp2.length !== 64 || fp2 === fp1 || fp3 !== fp1) {
+    throw new Error('Revert proof fingerprint invariant failed');
+  }
+
+  const snapshot = (history, liveEvidenceFingerprint, commentCount) => {
+    const ordered = orderDecisionHistory(history);
+    const latest = ordered.at(-1) || null;
+    const view = deriveDecisionView({
+      latestDecision: latest,
+      liveEvidenceFingerprint,
+      kitOutdated: false,
+      readStatus: 'OK'
+    });
+    return {
+      liveFp: liveEvidenceFingerprint.slice(0, 16),
+      commentCount,
+      latestSeq: latest ? latest.logSeq : 0,
+      latestDecision: latest ? latest.decision : null,
+      latestFp: latest ? latest.approvedMemoFingerprint.slice(0, 16) : null,
+      decisionStatus: view.decisionStatus,
+      staleReason: view.staleReason,
+      approvalIsCurrent: view.approvalIsCurrent,
+      historyCount: ordered.length,
+      log: ordered.map((item) => ({
+        seq: item.logSeq,
+        decision: item.decision,
+        fp: item.approvedMemoFingerprint.slice(0, 16)
+      }))
+    };
+  };
+
+  const rec1 = { logSeq: 1, decision: 'PROCEED_TO_OFFER', approvedMemoFingerprint: fp1 };
+  const rec2 = { logSeq: 2, decision: 'DO_NOT_PROCEED', approvedMemoFingerprint: fp2 };
+
+  return {
+    issueKey: 'HIRE-1',
+    fingerprints: {
+      a: fp1.slice(0, 16),
+      b: fp2.slice(0, 16),
+      revertedMatchesA: fp3 === fp1
+    },
+    states: {
+      step1Offer: snapshot([rec1], fp1, baseComments.length),
+      step2DoNotProceed: snapshot([rec1, rec2], fp2, withComment.length),
+      afterDeleteComment: snapshot([rec1, rec2], fp3, afterDelete.length),
+      afterReReview: {
+        FOLLOW_UP_INTERVIEW: snapshot([rec1, rec2, { logSeq: 3, decision: 'FOLLOW_UP_INTERVIEW', approvedMemoFingerprint: fp3 }], fp3, afterDelete.length),
+        HOLD_MORE_EVIDENCE: snapshot([rec1, rec2, { logSeq: 3, decision: 'HOLD_MORE_EVIDENCE', approvedMemoFingerprint: fp3 }], fp3, afterDelete.length),
+        DO_NOT_PROCEED: snapshot([rec1, rec2, { logSeq: 3, decision: 'DO_NOT_PROCEED', approvedMemoFingerprint: fp3 }], fp3, afterDelete.length)
+      }
+    }
+  };
+}
 
 export function buildSandbox() {
   const candidates = DEMO_DATASET.candidates.map((spec, index) => {
@@ -64,7 +152,7 @@ export function buildSandbox() {
       missing, addition: additions[index], initial: hasGap ? 2 : 0, versions
     };
   });
-  return { candidates, guardrails: kit.doNotAsk };
+  return { candidates, guardrails: kit.doNotAsk, revert: buildRevertProof() };
 }
 
 export function sandboxSource() {
